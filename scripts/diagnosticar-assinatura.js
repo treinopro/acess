@@ -15,6 +15,10 @@ async function main() {
   console.log('Banco consultado:', /^libsql:|^https?:/.test(banco) ? 'remoto (Turso)' : `ARQUIVO LOCAL (${banco}) — se era pra ser produção, o .env deste PC não está apontando pro Turso`);
   console.log('Recorrência ligada neste ambiente (MERCADOPAGO_ASSINATURAS):', process.env.MERCADOPAGO_ASSINATURAS === '1' ? 'sim' : 'NÃO');
   console.log('Token do Mercado Pago neste PC:', process.env.MERCADOPAGO_ACCESS_TOKEN ? 'sim' : 'NÃO (a consulta ao Mercado Pago será pulada)');
+  try { await db.execute('SELECT 1'); console.log('Conexão com o banco: OK'); } catch (e) {
+    console.error('Conexão com o banco: FALHOU ->', e.message, (e.cause && (e.cause.code || e.cause.message)) || '');
+    throw e;
+  }
   const palavras = busca.toLowerCase().split(/\s+/).filter(Boolean);
   const alunos = (await db.execute({
     sql: `SELECT id, nome, status, categoria FROM alunos WHERE ${palavras.map(() => 'lower(nome) LIKE ?').join(' AND ')} ORDER BY nome LIMIT 10`,
@@ -53,4 +57,11 @@ async function main() {
     });
   }
 }
-main().then(() => process.exit(0)).catch((e) => { console.error('Erro:', e.message); process.exit(1); });
+main().then(() => process.exit(0)).catch((e) => {
+  console.error('Erro:', e.message);
+  // "fetch failed" esconde o motivo real (DNS, internet, certificado, proxy...) dentro de e.cause
+  const c = e.cause || {};
+  if (c.code || c.message) console.error('Motivo real:', c.code || '', c.message || '', c.hostname ? `(endereço: ${c.hostname})` : '');
+  if (e.code) console.error('Código:', e.code);
+  process.exit(1);
+});

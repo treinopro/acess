@@ -602,12 +602,23 @@ function somarDiasISO(iso, dias) {
 
 function ehFidelidade(a) { return Number(a.limite_cobrancas) >= 12; }
 
+// O SQLite grava datetime('now') em UTC ("YYYY-MM-DD HH:MM:SS"). Entre 21:00 e 23:59 em Brasília a data UTC já é a do dia
+// seguinte, e comparar essa data com "hoje em Brasília" fazia uma recorrência ativada hoje parecer de amanhã (o direito à
+// avaliação só aparecia depois da meia-noite). Converte para a data de Brasília antes de comparar.
+function dataBrasiliaDeUtc(valor) {
+  const t = String(valor || '').trim();
+  if (t.length <= 10) return t;                                   // já é só uma data
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(t) ? t : `${t.replace(' ', 'T')}Z`;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? t.slice(0, 10) : new Date(d.getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 async function datasDosPagamentos(assinaturaId) {
   const r = await db.execute({
     sql: 'SELECT criado_em FROM assinaturas_mp_pagamentos WHERE assinatura_id = ? ORDER BY criado_em ASC, rowid ASC',
     args: [assinaturaId],
   });
-  return r.rows.map((x) => String(x.criado_em).slice(0, 10));
+  return r.rows.map((x) => dataBrasiliaDeUtc(x.criado_em));
 }
 
 // Multa de cancelamento do compromisso de 12 meses: devolver o desconto recebido (desconto por mês x meses
@@ -636,7 +647,7 @@ async function direitoAvaliacao({ alunoId }) {
   const datas = await datasDosPagamentos(a.id);
   let liberadoEm = null;
   // 12 meses: libera na adesão (cartão cadastrado e assinatura ativa), mesmo que a 1ª cobrança esteja agendada para depois.
-  if (ehFidelidade(a)) liberadoEm = datas[0] || String(a.atualizado_em || a.criado_em || hojeBrasilia()).slice(0, 10);
+  if (ehFidelidade(a)) liberadoEm = datas[0] || dataBrasiliaDeUtc(a.atualizado_em || a.criado_em) || hojeBrasilia();
   else if (datas.length >= 3) liberadoEm = datas[2];
   const resp = { tem_combo: true, combo_nome: a.combo_nome, fidelidade: ehFidelidade(a), cobrancas_pagas: datas.length, liberado_em: liberadoEm, disponivel: false, disponivel_em: null, motivo: null };
   if (!liberadoEm) { resp.motivo = 'aguardando_terceira_cobranca'; resp.faltam_cobrancas = Math.max(0, 3 - datas.length); return resp; }

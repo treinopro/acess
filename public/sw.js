@@ -120,7 +120,7 @@
 // Chamado do aluno" no painel do professor (index.html/app.js) pra ativar.
 // v25 (2026-12-02): ícone do portal do aluno trocado pelo logotipo da academia (icons/portal-*.png) — sobe a versão para o
 // navegador descartar o cache antigo e pegar o ícone novo.
-const CACHE_NAME = 'academia-shell-v25';
+const CACHE_NAME = 'academia-shell-v26'; // v26 (2026-12-02): nome do app do portal passou a "Portal Superação"
 
 self.addEventListener('install', () => {
   self.skipWaiting();

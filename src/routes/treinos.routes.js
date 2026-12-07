@@ -4,6 +4,7 @@ const { z } = require('zod');
 const db = require('../db/client');
 const { autenticar } = require('../middleware/auth');
 const notificacaoTreino = require('../services/notificacaoTreino.service');
+const periodizacao = require('../services/periodizacao.service');
 
 const router = express.Router();
 router.use(autenticar);
@@ -105,13 +106,25 @@ router.get('/', async (req, res, next) => {
       args: [alunoId],
     });
 
+    // Periodização (2026-12-07): cada exercício ganha `hoje` = prescrição da fase atual já com a progressão
+    // (só quando o aluno tem programa ativo e algo mudou em relação ao valor base). Falha aqui não derruba a ficha.
+    let periodo = { resumo: null, aplicar: (ex) => ex };
+    try { periodo = await periodizacao.contextoDoAluno(alunoId); } catch (e) { console.error('[periodizacao] painel:', e.message); }
+
     const resultado = [];
     for (const t of treinos.rows) {
       const exercicios = await db.execute({
         sql: `SELECT * FROM treino_exercicios WHERE treino_id = ? ORDER BY ordem, criado_em`,
         args: [t.id],
       });
-      resultado.push({ ...linhaParaTreino(t), exercicios: exercicios.rows });
+      resultado.push({
+        ...linhaParaTreino(t),
+        exercicios: exercicios.rows.map((ex) => {
+          if (!periodo.resumo) return ex;
+          const ef = periodo.aplicar(ex);
+          return { ...ex, hoje: { series: ef.series, carga: ef.carga, intervalo: ef.intervalo, observacao: ef.observacao, progressao_passos: ef.progressao_passos } };
+        }),
+      });
     }
     res.json(resultado);
   } catch (err) {

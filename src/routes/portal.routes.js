@@ -41,6 +41,7 @@ const webPush = require('../services/webPush.service');
 const { criarLimitador } = require('../middleware/rateLimit');
 const { normalizarCpf } = require('../utils/cpf');
 
+const periodizacao = require('../services/periodizacao.service');
 const router = express.Router();
 
 // Portal é público e sem login (prova de identidade é só o CPF — ver
@@ -278,6 +279,12 @@ router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
       args: [aluno.id],
     });
 
+    // Periodização (2026-12-07): se o aluno tem um programa ativo, séries/carga/intervalo/observação chegam
+    // já na versão da FASE ATUAL (com a progressão calculada). Qualquer falha aqui NUNCA derruba o treino:
+    // cai no treino base.
+    let periodo = { resumo: null, aplicar: (ex) => ex };
+    try { periodo = await periodizacao.contextoDoAluno(aluno.id); } catch (e) { console.error('[periodizacao] portal:', e.message); }
+
     const resultado = [];
     for (const t of treinos.rows) {
       let dias = [];
@@ -298,7 +305,7 @@ router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
               FROM treino_exercicios WHERE treino_id = ? ORDER BY ordem, criado_em`,
         args: [t.id],
       });
-      resultado.push({ id: t.id, nome: t.nome, dias_semana: dias, exercicios: exercicios.rows });
+      resultado.push({ id: t.id, nome: t.nome, dias_semana: dias, periodizacao: periodo.resumo, exercicios: exercicios.rows.map((ex) => periodo.aplicar(ex)) });
     }
     res.json(resultado);
   } catch (err) {
@@ -379,7 +386,21 @@ router.post('/treino/exercicio/:id/concluir', limitadorSenhaPortal, async (req, 
     // banco — ver src/utils/data.js e o comentário de corrigirFormatoDatasAcessosAntigos em migrate.js.
     const concluidoInt = dados.concluido ? 1 : 0;
     const precisaAjuste = dados.concluido && dados.repeticoes_max != null && dados.repeticoes_max > LIMITE_REPETICOES_SEM_AJUSTE;
-    const atualizaCarga = dados.concluido && !!dados.peso_usado && !prescricaoTemVariasCargas(dono.rows[0]);
+    // Periodização (2026-12-07): exercício com regra de progressão ou carga própria por fase tem a carga calculada
+    // pelo sistema — o peso que o aluno informa fica só em "Aluno reportou"/histórico, senão desfaria a fase e a progressão.
+    let sobPeriodizacao = false;
+    if (dados.concluido && dados.peso_usado) {
+      try {
+        await periodizacao.garantirTabelas();
+        const r = await db.execute({
+          sql: `SELECT (SELECT COUNT(*) FROM treino_exercicio_progressao WHERE treino_exercicio_id = ?)
+                     + (SELECT COUNT(*) FROM treino_exercicio_fases WHERE treino_exercicio_id = ? AND carga IS NOT NULL) AS n`,
+          args: [req.params.id, req.params.id],
+        });
+        sobPeriodizacao = Number(r.rows[0].n) > 0;
+      } catch (e) { console.error('[periodizacao] concluir:', e.message); }
+    }
+    const atualizaCarga = dados.concluido && !!dados.peso_usado && !sobPeriodizacao && !prescricaoTemVariasCargas(dono.rows[0]);
     await db.execute({
       sql: `UPDATE treino_exercicios
             SET concluido = ?, concluido_em = CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END,

@@ -243,6 +243,7 @@ if ('serviceWorker' in navigator) {
   .treino-card h4 { margin: 0 0 8px; font-size: 17px; }
   .treino-card .dias { font-size: 14px; color: #94a3b8; margin-bottom: 8px; }
   .detalhe { color: #94a3b8; font-size: 14px; margin-top: 4px; }
+  .tag[data-an-sn], .tag[data-an-escala], .tag[data-ciclo-fase], .tag[data-ciclo-dor] { background: #334155; color: #e2e8f0; }
   .tag { background: #1e293b; border-radius: 6px; padding: 3px 9px; font-size: 13px; color: #cbd5e1; margin-right: 4px; display: inline-block; margin-top: 5px; }
   .btn-ver-video-ex {
     background: none; border: 1px solid #334155; color: #10b981; border-radius: 8px;
@@ -500,6 +501,18 @@ if ('serviceWorker' in navigator) {
         <a class="botao-grande primario oculto" id="link-agendar-avaliacao" style="margin:0;display:block;text-decoration:none;text-align:center" target="_blank" rel="noopener">Agendar pelo WhatsApp</a>
       </div>
 
+      <div class="cartao oculto" id="card-anamnese">
+        <h3 id="card-anamnese-titulo">Sua anamnese</h3>
+        <p id="card-anamnese-resumo">Conte sobre sua saúde e seus objetivos para o instrutor montar um treino seguro para você.</p>
+        <button class="botao-grande primario" id="btn-abrir-anamnese" style="margin:0">Responder agora</button>
+      </div>
+
+      <div class="cartao oculto" id="card-ciclo">
+        <h3>Meu ciclo hoje</h3>
+        <p id="card-ciclo-resumo">Diga em que fase do ciclo você está e como está a dor hoje. Seu treino se ajusta.</p>
+        <button class="botao-grande secundario" id="btn-abrir-ciclo" style="margin:0">Registrar hoje</button>
+      </div>
+
       <div class="cartao" id="card-biblioteca">
         <h3>Biblioteca de exercícios</h3>
         <p>Pesquise qualquer exercício e veja o vídeo de execução.</p>
@@ -536,6 +549,29 @@ if ('serviceWorker' in navigator) {
       <div id="bib-grupos" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
       <div id="bib-contagem" style="font-size:13px;color:#94a3b8;margin-bottom:10px"></div>
       <div id="bib-lista"></div>
+    </div>
+
+    <!-- Anamnese do aluno (primeiro acesso ou depois da primeira avaliação) -->
+    <form class="cartao oculto" id="painel-hub-anamnese" style="text-align:left">
+      <h3 style="margin-top:0">Anamnese</h3>
+      <p style="font-size:14px;color:#94a3b8;margin-top:0">Suas respostas ficam só com a equipe da academia e servem para deixar o treino seguro e certo para você.</p>
+      <div id="anamnese-campos"></div>
+      <div class="erro-msg" id="anamnese-erro"></div>
+      <button type="submit" class="botao-grande primario" id="btn-salvar-anamnese" style="margin:16px 0 0">Salvar anamnese</button>
+      <button type="button" class="botao-grande secundario" id="btn-anamnese-depois" style="margin:10px 0 0">Preencher depois</button>
+    </form>
+
+    <!-- Meu ciclo hoje (só aparece para quem informou endometriose na anamnese) -->
+    <div class="cartao oculto" id="painel-hub-ciclo" style="text-align:left">
+      <h3 style="margin-top:0">Meu ciclo hoje</h3>
+      <div id="ciclo-fase-atual" style="font-size:14px;color:#94a3b8;margin-bottom:12px"></div>
+      <div style="font-weight:700;margin-bottom:6px">Em que fase você está?</div>
+      <div id="ciclo-fases" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px"></div>
+      <div style="font-weight:700;margin-bottom:6px">Como está a dor hoje? (0 = sem dor, 10 = a pior)</div>
+      <div id="ciclo-dor" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
+      <div id="ciclo-orientacao" style="font-size:16px;line-height:1.45;margin:10px 0"></div>
+      <div class="erro-msg" id="ciclo-erro"></div>
+      <button type="button" class="botao-grande primario" id="btn-salvar-ciclo" style="margin:10px 0 0" disabled>Salvar</button>
     </div>
 
     <!-- Vídeo de um exercício da biblioteca (abre sobre a lista) -->

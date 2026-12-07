@@ -14,6 +14,7 @@ const { z } = require('zod');
 const db = require('../db/client');
 const { autenticar } = require('../middleware/auth');
 const periodizacao = require('../services/periodizacao.service');
+const anamnese = require('../services/anamnese.service');
 
 const router = express.Router();
 router.use(autenticar);
@@ -36,15 +37,18 @@ const programaSchema = z.object({
 
 async function resumoDoAluno(alunoId) {
   const { programa, fases } = await periodizacao.obterProgramaAtivo(alunoId);
-  if (!programa) return { programa: null, fases: [], atual: null };
+  // permite_ciclo: só quem respondeu "sim" para endometriose na anamnese pode usar o modelo de ciclo.
+  const permiteCiclo = await anamnese.temEndometriose(alunoId);
+  if (!programa) return { programa: null, fases: [], atual: null, permite_ciclo: permiteCiclo };
   const ctx = await periodizacao.contextoDoAluno(alunoId);
   return {
     programa: {
-      id: programa.id, nome: programa.nome, modo: programa.modo, data_inicio: programa.data_inicio,
+      id: programa.id, nome: programa.nome, modo: programa.modo, tipo: programa.tipo || 'geral', data_inicio: programa.data_inicio,
       repetir: Boolean(programa.repetir), fase_manual_id: programa.fase_manual_id || null,
     },
     fases: fases.map((f) => ({ id: f.id, nome: f.nome, duracao_dias: f.duracao_dias, rpe_alvo: f.rpe_alvo, observacao: f.observacao })),
     atual: ctx.resumo,
+    permite_ciclo: permiteCiclo,
   };
 }
 
@@ -87,6 +91,18 @@ router.put('/aluno/:alunoId', async (req, res, next) => {
       await db.execute({ sql: 'DELETE FROM periodizacao_fases WHERE id = ?', args: [id] });
       await db.execute({ sql: 'UPDATE periodizacoes SET fase_manual_id = NULL, fase_manual_desde = NULL WHERE id = ? AND fase_manual_id = ?', args: [programaId, id] });
     }
+    res.json(await resumoDoAluno(req.params.alunoId));
+  } catch (err) { next(err); }
+});
+
+// Modelo "treino por fase do ciclo" (Menstrual / Folicular / Ovulatória / Lútea). Só para quem respondeu "sim"
+// para endometriose na anamnese — para os demais alunos a função não existe.
+router.post('/aluno/:alunoId/modelo-ciclo', async (req, res, next) => {
+  try {
+    if (!(await anamnese.temEndometriose(req.params.alunoId))) {
+      return res.status(403).json({ erro: 'Este aluno não informou endometriose na anamnese; o modelo de ciclo não está disponível.' });
+    }
+    await anamnese.criarProgramaCiclo(req.params.alunoId, { substituir: true });
     res.json(await resumoDoAluno(req.params.alunoId));
   } catch (err) { next(err); }
 });

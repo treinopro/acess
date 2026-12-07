@@ -42,6 +42,7 @@ const { criarLimitador } = require('../middleware/rateLimit');
 const { normalizarCpf } = require('../utils/cpf');
 
 const periodizacao = require('../services/periodizacao.service');
+const anamnese = require('../services/anamnese.service');
 const router = express.Router();
 
 // Portal é público e sem login (prova de identidade é só o CPF — ver
@@ -169,6 +170,8 @@ router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
       senhaGerada = aluno.biometria_id || await acessoTerminal.atribuirCodigoAluno(aluno.id);
       await db.execute({ sql: 'UPDATE alunos SET portal_senha_revelada = 1 WHERE id = ?', args: [aluno.id] });
       primeiroAcesso = true;
+      // Anamnese (2026-12-07): o primeiro acesso ao portal é um dos dois momentos em que ela é pedida.
+      anamnese.marcarSolicitada(aluno.id).catch((e) => console.error('[anamnese] marcarSolicitada:', e.message));
     } else if (!senha) {
       return res.status(401).json({ erro: 'Informe também sua senha de acesso.', precisa_senha: true });
     } else if (senha !== aluno.biometria_id) {
@@ -1349,6 +1352,59 @@ router.get('/demonstracao', limitadorSenhaPortal, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// ── Anamnese do aluno + "Meu ciclo hoje" (2026-12-07) ───────────────────────────
+// Ver src/services/anamnese.service.js. A anamnese é pedida no primeiro acesso ou depois da primeira avaliação.
+// O ciclo (fase + dor de 0 a 10) só existe para quem respondeu "sim" para endometriose: os demais recebem
+// disponivel:false e nunca veem a função.
+async function alunoDoPortal(req, res) {
+  const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
+  const autenticado = await autenticarAlunoPortal(cpf, senha);
+  if (autenticado.erro) { res.status(autenticado.status).json({ erro: autenticado.erro }); return null; }
+  return autenticado.aluno;
+}
+
+router.get('/anamnese', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const e = await anamnese.estado(aluno.id);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      pendente: e.pendente,
+      respondida: e.respondida,
+      respostas: e.respostas,
+      perguntas: anamnese.PERGUNTAS.map((p) => ({ id: p.id, secao: p.secao, tipo: p.tipo, rotulo: p.rotulo, ajuda: p.ajuda || null, detalhe: p.detalhe || null, obrigatoria: Boolean(p.obrigatoria), depende: p.depende || null })),
+    });
+  } catch (err) { next(err); }
+});
+
+router.put('/anamnese', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const { respostas } = z.object({ respostas: z.record(z.any()) }).parse(req.body);
+    res.json({ ok: true, ...(await anamnese.salvar(aluno.id, respostas)) });
+  } catch (err) { next(err); }
+});
+
+router.get('/ciclo', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    res.set('Cache-Control', 'no-store');
+    res.json(await anamnese.cicloDoAluno(aluno.id));
+  } catch (err) { next(err); }
+});
+
+router.post('/ciclo', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const { fase_id: faseId, dor } = z.object({ fase_id: z.string().optional().nullable(), dor: z.number() }).parse(req.body);
+    res.json({ ok: true, ...(await anamnese.registrarCiclo(aluno.id, { faseId, dor })) });
+  } catch (err) { next(err); }
 });
 
 // ── Pagamento automático no cartão (assinatura Mercado Pago) ────────────────

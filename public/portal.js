@@ -646,7 +646,7 @@ document.getElementById('bib-busca').addEventListener('input', renderizarBibliot
 })();
 
 document.getElementById('btn-voltar-hub').addEventListener('click', () => {
-  const SUBPAINEIS_HUB = ['painel-hub-conta', 'painel-hub-upgrade-escolha', 'painel-hub-contas', 'painel-hub-treino', 'painel-hub-upgrade', 'painel-hub-pix', 'painel-hub-completar-cadastro', 'painel-hub-facial', 'painel-hub-avaliacoes', 'painel-hub-notificacoes', 'painel-hub-biblioteca', 'painel-hub-demo'];
+  const SUBPAINEIS_HUB = ['painel-hub-conta', 'painel-hub-upgrade-escolha', 'painel-hub-contas', 'painel-hub-treino', 'painel-hub-upgrade', 'painel-hub-pix', 'painel-hub-completar-cadastro', 'painel-hub-facial', 'painel-hub-avaliacoes', 'painel-hub-notificacoes', 'painel-hub-biblioteca', 'painel-hub-demo', 'painel-hub-anamnese', 'painel-hub-ciclo'];
   const painelAberto = SUBPAINEIS_HUB.find((id) => !document.getElementById(id).classList.contains('oculto'));
   if (painelAberto) {
     if (painelAberto === 'painel-hub-pix') pararPollPixHub();
@@ -746,6 +746,188 @@ function preencherDashboardHub(info) {
   carregarResumoContasHub();
   carregarAvaliacoesHub();
   carregarDemoHub();
+  carregarAnamneseHub();
+  carregarCicloHub();
+}
+
+// ---- Anamnese do aluno + "Meu ciclo hoje" (2026-12-07) ----
+// A anamnese é pedida no primeiro acesso ou depois da primeira avaliação (o servidor decide: `pendente`).
+// "Meu ciclo hoje" só existe para quem respondeu "sim" para endometriose: os outros recebem disponivel:false
+// e o cartão nem aparece.
+let anamneseHub = null; // { perguntas, respostas, pendente, respondida }
+let anamneseEstado = {}; // respostas em edição: { id: { r, t, n } }
+
+async function carregarAnamneseHub() {
+  const card = document.getElementById('card-anamnese');
+  card.classList.add('oculto');
+  try {
+    anamneseHub = await api('/api/portal/anamnese?cpf=' + encodeURIComponent(cpfHubAtual) + '&senha=' + encodeURIComponent(senhaHubAtual));
+    if (!anamneseHub.pendente && !anamneseHub.respondida) return; // ainda não é hora de pedir
+    document.getElementById('card-anamnese-titulo').textContent = anamneseHub.respondida ? 'Sua anamnese' : 'Responda sua anamnese';
+    document.getElementById('card-anamnese-resumo').textContent = anamneseHub.respondida
+      ? 'Respondida. Se algo mudou na sua saúde, atualize.'
+      : 'Conte sobre sua saúde e seus objetivos para o instrutor montar um treino seguro para você.';
+    const btn = document.getElementById('btn-abrir-anamnese');
+    btn.textContent = anamneseHub.respondida ? 'Atualizar anamnese' : 'Responder agora';
+    btn.className = 'botao-grande ' + (anamneseHub.respondida ? 'secundario' : 'primario');
+    card.classList.remove('oculto');
+  } catch (err) { /* não é crítico: o resto do portal segue normal */ }
+}
+
+function anamneseVisivel(p) {
+  return !p.depende || (anamneseEstado[p.depende] && anamneseEstado[p.depende].r === 'sim');
+}
+
+function renderizarCamposAnamnese() {
+  const box = document.getElementById('anamnese-campos');
+  let secaoAtual = '';
+  box.innerHTML = anamneseHub.perguntas.filter(anamneseVisivel).map((p) => {
+    const cab = p.secao !== secaoAtual ? '<h4 style="margin:18px 0 6px;color:#10b981">' + escapeHtml(p.secao) + '</h4>' : '';
+    secaoAtual = p.secao;
+    const est = anamneseEstado[p.id] || {};
+    let campo = '';
+    if (p.tipo === 'texto') {
+      campo = '<textarea class="campo" data-an-texto="' + p.id + '" rows="2" style="text-align:left;margin-bottom:0">' + escapeHtml(est.t || '') + '</textarea>';
+    } else if (p.tipo === 'escala') {
+      campo = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + Array.from({ length: 11 }, (_, n) =>
+        '<button type="button" class="tag" data-an-escala="' + p.id + '" data-n="' + n + '" style="border:none;cursor:pointer;margin:0;padding:10px 13px;font-size:16px' + (est.n === n ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + n + '</button>').join('') + '</div>';
+    } else {
+      const botao = (v, rot) => '<button type="button" class="tag" data-an-sn="' + p.id + '" data-r="' + v + '" style="border:none;cursor:pointer;margin:0;padding:10px 22px;font-size:16px' + (est.r === v ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + rot + '</button>';
+      campo = '<div style="display:flex;gap:8px">' + botao('sim', 'Sim') + botao('nao', 'Não') + '</div>';
+      if (p.tipo === 'sim_nao_detalhe' && est.r === 'sim') {
+        campo += '<input class="campo" data-an-texto="' + p.id + '" placeholder="' + escapeHtml(p.detalhe || 'Conte mais') + '" value="' + escapeHtml(est.t || '') + '" style="text-align:left;margin:8px 0 0;padding:12px;font-size:16px" />';
+      }
+    }
+    return cab + '<div style="margin:12px 0"><div style="font-weight:600;margin-bottom:6px">' + escapeHtml(p.rotulo) + (p.obrigatoria ? ' *' : '') + '</div>' +
+      (p.ajuda ? '<div style="font-size:13px;color:#94a3b8;margin-bottom:6px">' + escapeHtml(p.ajuda) + '</div>' : '') + campo + '</div>';
+  }).join('');
+
+  box.querySelectorAll('[data-an-sn]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.anSn;
+    anamneseEstado[id] = { ...(anamneseEstado[id] || {}), r: b.dataset.r };
+    renderizarCamposAnamnese();
+  }));
+  box.querySelectorAll('[data-an-escala]').forEach((b) => b.addEventListener('click', () => {
+    anamneseEstado[b.dataset.anEscala] = { n: Number(b.dataset.n) };
+    renderizarCamposAnamnese();
+  }));
+  box.querySelectorAll('[data-an-texto]').forEach((i) => i.addEventListener('input', () => {
+    anamneseEstado[i.dataset.anTexto] = { ...(anamneseEstado[i.dataset.anTexto] || {}), t: i.value };
+  }));
+}
+
+document.getElementById('btn-abrir-anamnese').addEventListener('click', () => {
+  if (!anamneseHub) return;
+  anamneseEstado = JSON.parse(JSON.stringify(anamneseHub.respostas || {}));
+  ocultarPaineisHub();
+  document.getElementById('painel-hub-anamnese').classList.remove('oculto');
+  document.getElementById('anamnese-erro').textContent = '';
+  renderizarCamposAnamnese();
+});
+
+document.getElementById('btn-anamnese-depois').addEventListener('click', () => {
+  ocultarPaineisHub();
+  document.getElementById('painel-hub-dashboard').classList.remove('oculto');
+});
+
+document.getElementById('painel-hub-anamnese').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const erro = document.getElementById('anamnese-erro');
+  const faltando = anamneseHub.perguntas.filter((p) => p.obrigatoria && anamneseVisivel(p) && !(anamneseEstado[p.id] && anamneseEstado[p.id].r));
+  if (faltando.length) { erro.textContent = 'Responda Sim ou Não em todas as perguntas marcadas com *.'; return; }
+  const btn = document.getElementById('btn-salvar-anamnese');
+  btn.disabled = true;
+  erro.textContent = '';
+  try {
+    await api('/api/portal/anamnese?cpf=' + encodeURIComponent(cpfHubAtual) + '&senha=' + encodeURIComponent(senhaHubAtual), { method: 'PUT', body: JSON.stringify({ respostas: anamneseEstado }) });
+    ocultarPaineisHub();
+    document.getElementById('painel-hub-dashboard').classList.remove('oculto');
+    carregarAnamneseHub();
+    carregarCicloHub();
+  } catch (err) {
+    erro.textContent = err.message || 'Não consegui salvar agora. Tente de novo.';
+  }
+  btn.disabled = false;
+});
+
+let cicloHub = null;
+let cicloFaseEscolhida = null;
+let cicloDorEscolhida = null;
+
+async function carregarCicloHub() {
+  const card = document.getElementById('card-ciclo');
+  card.classList.add('oculto');
+  cicloHub = null;
+  try {
+    const r = await api('/api/portal/ciclo?cpf=' + encodeURIComponent(cpfHubAtual) + '&senha=' + encodeURIComponent(senhaHubAtual));
+    if (!r.disponivel) return; // quem não informou endometriose nunca vê este cartão
+    cicloHub = r;
+    const reg = r.registro_hoje;
+    document.getElementById('card-ciclo-resumo').textContent = reg
+      ? 'Hoje: dor ' + reg.dor + '/10' + (reg.fase_nome ? ' · fase ' + reg.fase_nome : '') + '. ' + reg.orientacao
+      : (r.fase_atual ? 'Fase atual: ' + r.fase_atual.nome + '. Conte como está a dor hoje.' : 'Diga em que fase do ciclo você está e como está a dor hoje.');
+    card.classList.remove('oculto');
+  } catch (err) { /* não é crítico */ }
+}
+
+function renderizarCicloHub() {
+  const fase = cicloHub.fase_atual;
+  document.getElementById('ciclo-fase-atual').textContent = fase
+    ? 'Fase atual: ' + fase.nome + (fase.rpe_alvo ? ' · esforço alvo (RPE) ' + fase.rpe_alvo : '') + (fase.observacao ? ' — ' + fase.observacao : '')
+    : '';
+  document.getElementById('ciclo-fases').innerHTML = cicloHub.fases.map((f) =>
+    '<button type="button" class="tag" data-ciclo-fase="' + f.id + '" style="border:none;cursor:pointer;margin:0;padding:10px 14px;font-size:16px' + (cicloFaseEscolhida === f.id ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + escapeHtml(f.nome) + '</button>').join('')
+    || '<span style="color:#94a3b8;font-size:14px">Seu instrutor está ajustando seu programa de ciclo.</span>';
+  document.getElementById('ciclo-dor').innerHTML = Array.from({ length: 11 }, (_, n) =>
+    '<button type="button" class="tag" data-ciclo-dor="' + n + '" style="border:none;cursor:pointer;margin:0;padding:10px 13px;font-size:16px' + (cicloDorEscolhida === n ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + n + '</button>').join('');
+  document.getElementById('btn-salvar-ciclo').disabled = cicloDorEscolhida == null;
+  document.querySelectorAll('[data-ciclo-fase]').forEach((b) => b.addEventListener('click', () => { cicloFaseEscolhida = b.dataset.cicloFase; renderizarCicloHub(); }));
+  document.querySelectorAll('[data-ciclo-dor]').forEach((b) => b.addEventListener('click', () => {
+    cicloDorEscolhida = Number(b.dataset.cicloDor);
+    const n = cicloDorEscolhida;
+    document.getElementById('ciclo-orientacao').textContent = n <= 3 ? 'Dor leve: siga o treino normal.' : (n <= 6 ? 'Dor moderada: reduza o volume do treino em 30% a 50% (menos séries) e não vá até a falha.' : 'Dor forte: hoje faça só mobilidade, alongamento e respiração, ou descanse.');
+    renderizarCicloHub();
+  }));
+}
+
+document.getElementById('btn-abrir-ciclo').addEventListener('click', () => {
+  if (!cicloHub) return;
+  const reg = cicloHub.registro_hoje;
+  cicloFaseEscolhida = (reg && reg.fase_id) || (cicloHub.fase_atual && cicloHub.fase_atual.id) || null;
+  cicloDorEscolhida = reg ? reg.dor : null;
+  ocultarPaineisHub();
+  document.getElementById('painel-hub-ciclo').classList.remove('oculto');
+  document.getElementById('ciclo-erro').textContent = '';
+  document.getElementById('ciclo-orientacao').textContent = reg ? reg.orientacao : '';
+  renderizarCicloHub();
+});
+
+document.getElementById('btn-salvar-ciclo').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-salvar-ciclo');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/portal/ciclo?cpf=' + encodeURIComponent(cpfHubAtual) + '&senha=' + encodeURIComponent(senhaHubAtual), { method: 'POST', body: JSON.stringify({ fase_id: cicloFaseEscolhida, dor: cicloDorEscolhida }) });
+    document.getElementById('ciclo-orientacao').textContent = r.orientacao;
+    document.getElementById('ciclo-erro').textContent = '';
+    carregarCicloHub();
+  } catch (err) {
+    document.getElementById('ciclo-erro').textContent = err.message || 'Não consegui salvar agora.';
+  }
+  btn.disabled = false;
+});
+
+// Aviso da fase atual no topo do treino (periodização): nome da fase, semana, esforço alvo e orientação do professor.
+function htmlFasePeriodizacao() {
+  const t = (treinosCacheHub || []).find((x) => x.periodizacao);
+  if (!t) return '';
+  const p = t.periodizacao;
+  if (p.aguardando_inicio) return '<div class="treino-card" style="margin-bottom:12px;font-size:14px;color:#94a3b8">' + escapeHtml(p.nome) + ': começa em breve.</div>';
+  return '<div class="treino-card" style="margin-bottom:12px;border-left:4px solid #10b981">' +
+    '<div style="font-size:12px;color:#94a3b8">' + escapeHtml(p.nome) + (p.encerrado ? ' · programa encerrado' : '') + '</div>' +
+    '<div style="font-weight:800;font-size:17px">Fase: ' + escapeHtml(p.fase.nome) + (p.modo === 'calendario' ? ' · semana ' + p.semana_na_fase : '') + '</div>' +
+    (p.fase.rpe_alvo ? '<div style="font-size:14px;margin-top:2px">Esforço alvo (RPE): ' + escapeHtml(p.fase.rpe_alvo) + '</div>' : '') +
+    (p.fase.observacao ? '<div style="font-size:14px;color:#cbd5e1;margin-top:4px">' + escapeHtml(p.fase.observacao) + '</div>' : '') +
+    '</div>';
 }
 
 // ---- Demonstração dos exercícios (2026-11-13) ----
@@ -1610,7 +1792,7 @@ function atualizarAvisoVencimento(contas, proximaAutomatica) {
 }
 
 function ocultarPaineisHub() {
-  ['painel-hub-dashboard', 'painel-hub-contas', 'painel-hub-conta', 'painel-hub-upgrade-escolha', 'painel-hub-treino', 'painel-hub-upgrade', 'painel-hub-pix', 'painel-hub-comprovante', 'painel-hub-completar-cadastro', 'painel-hub-facial', 'painel-hub-notificacoes', 'painel-hub-avaliacoes', 'painel-hub-biblioteca', 'painel-hub-demo']
+  ['painel-hub-dashboard', 'painel-hub-contas', 'painel-hub-conta', 'painel-hub-upgrade-escolha', 'painel-hub-treino', 'painel-hub-upgrade', 'painel-hub-pix', 'painel-hub-comprovante', 'painel-hub-completar-cadastro', 'painel-hub-facial', 'painel-hub-notificacoes', 'painel-hub-avaliacoes', 'painel-hub-biblioteca', 'painel-hub-demo', 'painel-hub-anamnese', 'painel-hub-ciclo']
     .forEach((id) => document.getElementById(id).classList.add('oculto'));
   demoParar(); // sai da tela de demonstração = para o vídeo
   irParaTopo();
@@ -1809,7 +1991,7 @@ function renderizarTreinosHub() {
     return;
   }
 
-  alvo.innerHTML = treinosHoje.map((t) => {
+  alvo.innerHTML = htmlFasePeriodizacao() + treinosHoje.map((t) => {
     const diasTexto = (t.dias_semana || []).map((d) => DIAS_SEMANA_PORTAL[d]).join(', ') || 'Sem dias definidos';
     const timer = obterTimer(t.id);
     const barraTimerHtml = `

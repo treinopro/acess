@@ -27,6 +27,7 @@ const DDL = [
     modo TEXT NOT NULL DEFAULT 'calendario',
     data_inicio TEXT NOT NULL,
     repetir INTEGER NOT NULL DEFAULT 0,
+    tipo TEXT NOT NULL DEFAULT 'geral', -- 'ciclo' = criado pela anamnese (endometriose); 'geral' = montado pelo professor
     fase_manual_id TEXT,
     fase_manual_desde TEXT,
     ativo INTEGER NOT NULL DEFAULT 1,

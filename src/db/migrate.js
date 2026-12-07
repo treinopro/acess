@@ -634,7 +634,7 @@ async function migrate() {
     await db.execute(statement);
   }
 
-  await require('../services/periodizacao.service').garantirTabelas(); // periodização do treino (fases + progressão)
+  await require('../services/anamnese.service').garantirTabelas(); // periodização do treino (fases + progressão) e anamnese do aluno
   const templatesSeedCriados = await seedMensagensTemplates();
   const bibliotecaSeedCriados = await seedBibliotecaExercicios();
   const acessosCorrigidos = await corrigirFormatoDatasAcessosAntigos();

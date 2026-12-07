@@ -2161,6 +2161,7 @@ async function carregarPerfilAluno() {
     document.getElementById('anamnese-historico').value = anamnese?.historico_saude || '';
     document.getElementById('anamnese-restricoes').value = anamnese?.restricoes || '';
     document.getElementById('anamnese-observacoes').value = anamnese?.observacoes_medicas || '';
+    carregarAnamnesePortalPerfil(aluno.id);
 
     const tbodyAval = document.getElementById('lista-avaliacoes');
     tbodyAval.innerHTML = avaliacoes.length ? '' : '<tr><td colspan="4">Nenhuma avaliação registrada.</td></tr>';
@@ -2295,6 +2296,7 @@ async function atualizarLinkTreinoExterno() {
 async function carregarTreinosPerfil() {
   try {
     treinosCache = await api(`/api/treinos?aluno_id=${perfilAtualId}`);
+    await carregarPeriodizacao();
     renderizarAbasTreino();
   } catch (err) { mostrarToast(err.message, true); }
 }
@@ -2376,10 +2378,10 @@ function renderizarTreinoAtivo() {
       <tr draggable="true" data-id="${ex.id}"${precisaAjuste ? ' style="background:#fff7ed"' : ''}>
         <td class="arrastar-alca" title="Arraste para reordenar" style="cursor:grab;color:#98a2b3;user-select:none">⠿</td>
         <td>${escapeHtml(ex.exercicio)}</td>
-        <td>${escapeHtml(ex.series) || '—'}</td>
-        <td>${escapeHtml(ex.carga) || '—'}</td>
-        <td>${escapeHtml(ex.intervalo) || '—'}</td>
-        <td>${escapeHtml(ex.observacao) || '—'}</td>
+        <td>${celulaComFase(ex.series, ex.hoje && ex.hoje.series)}</td>
+        <td>${celulaComFase(ex.carga, ex.hoje && ex.hoje.carga)}</td>
+        <td>${celulaComFase(ex.intervalo, ex.hoje && ex.hoje.intervalo)}</td>
+        <td>${celulaComFase(ex.observacao, ex.hoje && ex.hoje.observacao)}</td>
         <td title="${precisaAjuste ? 'Aluno passou de 13 repetições — considere aumentar a carga.' : ''}">${reporteTexto}${precisaAjuste ? ' ⚠️' : ''}</td>
         <td>
           <button type="button" class="btn-linha" data-acao="editar">Editar</button>
@@ -2685,6 +2687,7 @@ async function abrirFormExercicio(exercicio) {
     titulo.textContent = 'Adicionar exercício';
   }
 
+  await prepararPeriodizacaoNoExercicio(exercicio);
   document.getElementById('modal-exercicio').classList.remove('oculto');
 }
 
@@ -2724,6 +2727,7 @@ document.getElementById('form-exercicio').addEventListener('submit', async (ev) 
         video_url: videoManual,
       };
       await api(`/api/treinos/exercicios/${id}`, { method: 'PUT', body: JSON.stringify(dados) });
+      await salvarPeriodizacaoDoExercicio(id);
       mostrarToast('Exercício salvo.');
     } else {
       // Criação — um ou mais exercícios de uma vez, todos com a mesma metodologia
@@ -4257,6 +4261,234 @@ async function carregarPendencias() {
       container.appendChild(card);
     });
   } catch (err) { mostrarToast(err.message, true); }
+}
+
+// ---------------- Periodização do treino (fases + progressão de carga) — 2026-12-07 ----------------
+// Programa por aluno com fases (pelo calendário ou manual); cada exercício pode ter séries/carga/intervalo/observação
+// próprios por fase e uma regra de progressão ("sobe X kg a cada N semanas"). O modelo de ciclo (Menstrual /
+// Folicular / Ovulatória / Lútea) só aparece para quem informou endometriose na anamnese do portal.
+let periodizacaoAtual = { programa: null, fases: [], atual: null, permite_ciclo: false };
+let periodizacaoFasesEdicao = [];
+
+// Valor base + o da fase de hoje (quando diferente), para a lista de exercícios mostrar o que o aluno vê hoje.
+function celulaComFase(base, hoje) {
+  const b = escapeHtml(base) || '—';
+  if (hoje == null || String(hoje) === String(base || '')) return b;
+  return `<strong title="Valor de hoje, pela fase/progressão. Valor base: ${b}">${escapeHtml(hoje)}</strong><div style="font-size:11px;color:#98a2b3">base: ${b}</div>`;
+}
+
+async function carregarPeriodizacao() {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}`);
+  } catch (err) {
+    periodizacaoAtual = { programa: null, fases: [], atual: null, permite_ciclo: false };
+  }
+  renderizarPeriodizacaoCard();
+}
+
+function renderizarPeriodizacaoCard() {
+  const { programa, fases, atual, permite_ciclo: permiteCiclo } = periodizacaoAtual;
+  const resumo = document.getElementById('periodizacao-resumo');
+  const forcar = document.getElementById('periodizacao-forcar');
+  // Modelo de ciclo: só existe para aluna com endometriose; para os demais o botão nem aparece.
+  document.getElementById('btn-periodizacao-modelo-ciclo').classList.toggle('oculto', !permiteCiclo || (programa && programa.tipo === 'ciclo'));
+  document.getElementById('btn-periodizacao-configurar').textContent = programa ? 'Editar' : 'Configurar';
+  if (!programa || !atual) {
+    resumo.textContent = permiteCiclo
+      ? 'Sem periodização ativa. Esta aluna informou endometriose: use o modelo de ciclo ou monte o seu.'
+      : 'Sem periodização: o treino é sempre o mesmo. Configure fases e progressão de carga.';
+    forcar.classList.add('oculto');
+    return;
+  }
+  const rotuloModo = programa.modo === 'calendario' ? 'pelo calendário' : 'manual';
+  const forcada = Boolean(programa.fase_manual_id);
+  resumo.innerHTML = `<strong>${escapeHtml(programa.nome)}</strong> (${rotuloModo}${programa.tipo === 'ciclo' ? ', ciclo' : ''}) · fase atual: <strong>${escapeHtml(atual.fase.nome)}</strong>`
+    + (atual.fase.rpe_alvo ? ` · RPE ${escapeHtml(atual.fase.rpe_alvo)}` : '')
+    + (programa.modo === 'calendario' && !forcada ? ` · semana ${atual.semana_na_fase}${atual.dias_total_fase ? ` (fase de ${atual.dias_total_fase} dias)` : ''}` : '')
+    + (atual.encerrado ? ' · <em>programa encerrado</em>' : '')
+    + (atual.aguardando_inicio ? ' · <em>ainda não começou</em>' : '')
+    + (forcada ? ' · <em>fase definida manualmente</em>' : '');
+  const sel = document.getElementById('periodizacao-fase-select');
+  sel.innerHTML = fases.map((f) => `<option value="${f.id}"${f.id === atual.fase.id ? ' selected' : ''}>${escapeHtml(f.nome)}</option>`).join('');
+  forcar.classList.remove('oculto');
+  document.getElementById('btn-periodizacao-calendario').classList.toggle('oculto', !(forcada && programa.modo === 'calendario'));
+}
+
+document.getElementById('btn-periodizacao-forcar').addEventListener('click', async () => {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/fase-atual`, { method: 'POST', body: JSON.stringify({ fase_id: document.getElementById('periodizacao-fase-select').value }) });
+    mostrarToast('Fase atual definida.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('btn-periodizacao-calendario').addEventListener('click', async () => {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/fase-atual`, { method: 'DELETE' });
+    mostrarToast('Voltou a seguir o calendário.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('btn-periodizacao-modelo-ciclo').addEventListener('click', async () => {
+  const tem = Boolean(periodizacaoAtual.programa);
+  if (tem && !confirmar('Já existe uma periodização ativa. Trocar pelo modelo de ciclo (a prescrição por fase dos exercícios atuais será perdida)?')) return;
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/modelo-ciclo`, { method: 'POST' });
+    mostrarToast('Modelo de ciclo criado. Ajuste a prescrição de cada fase nos exercícios.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
+function renderizarFasesPeriodizacaoEdicao() {
+  const box = document.getElementById('per-fases');
+  box.innerHTML = '';
+  periodizacaoFasesEdicao.forEach((f, i) => {
+    const linha = el(`
+      <div style="border:1px solid #e4e7ec;border-radius:8px;padding:8px;margin-bottom:6px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:end">
+          <div style="flex:1 1 140px"><label style="font-size:12px">Nome *</label><input data-c="nome" value="${escapeHtml(f.nome)}" /></div>
+          <div style="width:100px"><label style="font-size:12px">Duração (dias)</label><input data-c="duracao_dias" type="number" min="1" value="${f.duracao_dias ?? ''}" /></div>
+          <div style="width:90px"><label style="font-size:12px">RPE alvo</label><input data-c="rpe_alvo" value="${escapeHtml(f.rpe_alvo || '')}" placeholder="7-8" /></div>
+          <button type="button" class="btn-linha" data-a="subir" title="Subir">↑</button>
+          <button type="button" class="btn-linha" data-a="descer" title="Descer">↓</button>
+          <button type="button" class="btn-linha perigo" data-a="remover" title="Remover fase">✕</button>
+        </div>
+        <label style="font-size:12px;margin-top:4px">Orientação (o aluno vê no portal)</label>
+        <input data-c="observacao" value="${escapeHtml(f.observacao || '')}" />
+      </div>`);
+    linha.querySelectorAll('[data-c]').forEach((inp) => inp.addEventListener('input', () => {
+      const c = inp.dataset.c;
+      f[c] = c === 'duracao_dias' ? (inp.value ? Number(inp.value) : null) : inp.value;
+    }));
+    linha.querySelector('[data-a="subir"]').addEventListener('click', () => { if (i > 0) { [periodizacaoFasesEdicao[i - 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i - 1]]; renderizarFasesPeriodizacaoEdicao(); } });
+    linha.querySelector('[data-a="descer"]').addEventListener('click', () => { if (i < periodizacaoFasesEdicao.length - 1) { [periodizacaoFasesEdicao[i + 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i + 1]]; renderizarFasesPeriodizacaoEdicao(); } });
+    linha.querySelector('[data-a="remover"]').addEventListener('click', () => {
+      if (periodizacaoFasesEdicao.length <= 1) { mostrarToast('O programa precisa de pelo menos uma fase.', true); return; }
+      if (f.id && !confirmar(`Remover a fase "${f.nome}"? A prescrição dos exercícios nesta fase também é apagada.`)) return;
+      periodizacaoFasesEdicao.splice(i, 1);
+      renderizarFasesPeriodizacaoEdicao();
+    });
+    box.appendChild(linha);
+  });
+}
+
+document.getElementById('btn-periodizacao-configurar').addEventListener('click', () => {
+  const { programa, fases } = periodizacaoAtual;
+  document.getElementById('per-nome').value = programa ? programa.nome : '';
+  document.getElementById('per-modo').value = programa ? programa.modo : 'calendario';
+  document.getElementById('per-inicio').value = programa ? programa.data_inicio : new Date().toLocaleDateString('en-CA');
+  document.getElementById('per-repetir').checked = programa ? programa.repetir : false;
+  periodizacaoFasesEdicao = fases.length ? fases.map((f) => ({ ...f })) : [{ nome: '', duracao_dias: 28, rpe_alvo: '', observacao: '' }];
+  document.getElementById('btn-per-encerrar').classList.toggle('oculto', !programa);
+  renderizarFasesPeriodizacaoEdicao();
+  document.getElementById('modal-periodizacao').classList.remove('oculto');
+});
+const fecharModalPeriodizacao = () => document.getElementById('modal-periodizacao').classList.add('oculto');
+document.getElementById('btn-fechar-modal-periodizacao').addEventListener('click', fecharModalPeriodizacao);
+document.getElementById('btn-per-cancelar').addEventListener('click', fecharModalPeriodizacao);
+document.getElementById('btn-per-add-fase').addEventListener('click', () => { periodizacaoFasesEdicao.push({ nome: '', duracao_dias: 14, rpe_alvo: '', observacao: '' }); renderizarFasesPeriodizacaoEdicao(); });
+document.getElementById('btn-per-bloco').addEventListener('click', () => {
+  if (periodizacaoFasesEdicao.some((f) => f.nome) && !confirmar('Substituir as fases atuais pelo modelo de bloco clássico?')) return;
+  periodizacaoFasesEdicao = [
+    { nome: 'Adaptação', duracao_dias: 14, rpe_alvo: '6', observacao: 'Aprenda os movimentos com carga moderada.' },
+    { nome: 'Força', duracao_dias: 28, rpe_alvo: '8', observacao: 'Fase de progredir a carga.' },
+    { nome: 'Deload', duracao_dias: 7, rpe_alvo: '5', observacao: 'Semana leve para recuperar.' },
+  ];
+  if (!document.getElementById('per-nome').value) document.getElementById('per-nome').value = 'Bloco clássico';
+  renderizarFasesPeriodizacaoEdicao();
+});
+document.getElementById('btn-per-encerrar').addEventListener('click', async () => {
+  if (!confirmar('Encerrar a periodização? O treino volta a ser sempre o mesmo (a prescrição por fase fica guardada só se você recriar as mesmas fases).')) return;
+  try {
+    await api(`/api/periodizacao/aluno/${perfilAtualId}`, { method: 'DELETE' });
+    fecharModalPeriodizacao();
+    mostrarToast('Periodização encerrada.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('form-periodizacao').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const fases = periodizacaoFasesEdicao.map((f) => ({
+    id: f.id || undefined, nome: String(f.nome || '').trim(), duracao_dias: f.duracao_dias || null,
+    rpe_alvo: String(f.rpe_alvo || '').trim() || null, observacao: String(f.observacao || '').trim() || null,
+  }));
+  if (fases.some((f) => !f.nome)) { mostrarToast('Dê um nome a todas as fases.', true); return; }
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        nome: document.getElementById('per-nome').value.trim(), modo: document.getElementById('per-modo').value,
+        data_inicio: document.getElementById('per-inicio').value, repetir: document.getElementById('per-repetir').checked, fases,
+      }),
+    });
+    fecharModalPeriodizacao();
+    mostrarToast('Periodização salva.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
+// --- Prescrição por fase + progressão dentro do formulário do exercício (só no modo edição) ---
+async function prepararPeriodizacaoNoExercicio(exercicio) {
+  const box = document.getElementById('exercicio-periodizacao');
+  const { programa, fases } = periodizacaoAtual;
+  if (!exercicio || !programa || !fases.length) { box.classList.add('oculto'); return; }
+  let dados = { fases: [], progressao: null };
+  try { dados = await api(`/api/periodizacao/exercicio/${exercicio.id}`); } catch (e) { /* abre vazio */ }
+  const porFase = new Map(dados.fases.map((f) => [f.fase_id, f]));
+  document.getElementById('exercicio-periodizacao-fases').innerHTML = fases.map((f) => {
+    const v = porFase.get(f.id) || {};
+    return `<div data-fase="${f.id}" style="border-top:1px solid #e4e7ec;padding:6px 0">
+      <div style="font-weight:600;font-size:13px">${escapeHtml(f.nome)}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px">
+        <input data-f="series" placeholder="Séries" value="${escapeHtml(v.series || '')}" />
+        <input data-f="carga" placeholder="Carga" value="${escapeHtml(v.carga || '')}" />
+        <input data-f="intervalo" placeholder="Intervalo" value="${escapeHtml(v.intervalo || '')}" />
+        <input data-f="observacao" placeholder="Observação" value="${escapeHtml(v.observacao || '')}" />
+      </div></div>`;
+  }).join('');
+  const p = dados.progressao;
+  document.getElementById('prog-incremento').value = p ? p.incremento : '';
+  document.getElementById('prog-unidade').value = p ? p.unidade : 'kg';
+  document.getElementById('prog-cada').value = p ? p.cada_semanas : 2;
+  document.getElementById('prog-limite').value = p && p.limite != null ? p.limite : '';
+  box.classList.remove('oculto');
+}
+
+async function salvarPeriodizacaoDoExercicio(exercicioId) {
+  const box = document.getElementById('exercicio-periodizacao');
+  if (box.classList.contains('oculto')) return;
+  const fases = [...box.querySelectorAll('[data-fase]')].map((d) => {
+    const get = (c) => d.querySelector(`[data-f="${c}"]`).value.trim() || null;
+    return { fase_id: d.dataset.fase, series: get('series'), carga: get('carga'), intervalo: get('intervalo'), observacao: get('observacao') };
+  });
+  const inc = parseFloat(document.getElementById('prog-incremento').value);
+  const lim = parseFloat(document.getElementById('prog-limite').value);
+  const progressao = Number.isFinite(inc) && inc !== 0
+    ? { incremento: inc, unidade: document.getElementById('prog-unidade').value, cada_semanas: parseInt(document.getElementById('prog-cada').value, 10) || 1, limite: Number.isFinite(lim) ? lim : null }
+    : null;
+  await api(`/api/periodizacao/exercicio/${exercicioId}`, { method: 'PUT', body: JSON.stringify({ fases, progressao }) });
+}
+
+// ---------------- Anamnese respondida pelo aluno no portal (aba Avaliações do perfil) ----------------
+async function carregarAnamnesePortalPerfil(alunoId) {
+  const bloco = document.getElementById('anamnese-portal-bloco');
+  bloco.classList.add('oculto');
+  try {
+    const r = await api(`/api/anamnese-portal/${alunoId}`);
+    if (!r.respondida) return;
+    document.getElementById('anamnese-portal-data').textContent = r.respondida_em ? `· respondida em ${parseDataHoraServidor(r.respondida_em).toLocaleDateString('pt-BR')}` : '';
+    let secao = '';
+    document.getElementById('anamnese-portal-itens').innerHTML = r.itens.map((i) => {
+      const cab = i.secao !== secao ? `<div style="font-weight:700;margin-top:8px;color:#344054">${escapeHtml(i.secao)}</div>` : '';
+      secao = i.secao;
+      return `${cab}<div><span style="color:#667085">${escapeHtml(i.pergunta)}</span> <strong>${escapeHtml(i.resposta)}</strong></div>`;
+    }).join('');
+    const cicloBox = document.getElementById('anamnese-portal-ciclo');
+    cicloBox.classList.toggle('oculto', !r.endometriose);
+    document.getElementById('anamnese-portal-ciclo-lista').innerHTML = r.registros_ciclo.length
+      ? r.registros_ciclo.map((c) => `${escapeHtml(c.data.split('-').reverse().join('/'))}: dor ${c.dor}/10${c.fase_nome ? ` · ${escapeHtml(c.fase_nome)}` : ''}`).join('<br>')
+      : 'Nenhum registro ainda.';
+    bloco.classList.remove('oculto');
+  } catch (err) { /* não é crítico */ }
 }
 
 // ---------------- TURMAS & AGENDA ----------------

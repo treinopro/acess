@@ -4233,14 +4233,21 @@ async function carregarPendencias() {
         btnAjustar.addEventListener('click', () => abrirPerfilAluno(p.aluno_id, 'treino'));
         acoes.appendChild(btnAjustar);
       }
-      // Pequeno "×" no canto (igual ao de limpar as caixas de busca): dispensa a avaliação — ex.: aluno que
-      // saiu da academia e não tem como ser avisado. Só vale para esta avaliação; uma nova volta a gerar aviso.
-      if (p.tipo === 'renovacao_avaliacao' || p.tipo === 'etapa_avaliacao') {
+      // Pequeno "×" no canto (igual ao de limpar as caixas de busca): dispensa o aviso — ex.: aluno que saiu da
+      // academia e não tem como ser avisado. Avaliação: só vale para aquela avaliação (uma nova volta a avisar);
+      // ajuste de carga: volta só se o aluno passar de 13 repetições de novo; serviço vencido: igual a "Marcar como resolvido".
+      const dispensa = {
+        renovacao_avaliacao: { url: `/api/pendencias/avaliacao/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno fizer uma nova avaliação.' },
+        etapa_avaliacao: { url: `/api/pendencias/avaliacao/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno fizer uma nova avaliação.' },
+        ajuste_carga: { url: `/api/pendencias/ajuste-carga/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno passar de 13 repetições de novo.' },
+        servico_vencido: { url: `/api/produtos-servicos/vendas/${p.id}/resolver-pendencia`, texto: 'Ele some da lista (igual a "Marcar como resolvido").' },
+      }[p.tipo];
+      if (dispensa) {
         const btnDispensar = el('<button type="button" class="btn-dispensar-pendencia" title="Dispensar este aviso (aluno que saiu / não precisa mais)" aria-label="Dispensar aviso">&times;</button>');
         btnDispensar.addEventListener('click', async () => {
-          if (!confirmar(`Dispensar o aviso da avaliação de "${p.aluno_nome}"? Ele some da lista e só volta se o aluno fizer uma nova avaliação.`)) return;
+          if (!confirmar(`Dispensar este aviso de "${p.aluno_nome}"? ${dispensa.texto}`)) return;
           try {
-            await api(`/api/pendencias/avaliacao/${p.id}/dispensar`, { method: 'PATCH' });
+            await api(dispensa.url, { method: 'PATCH' });
             mostrarToast('Aviso dispensado.');
             carregarPendencias();
           } catch (err) { mostrarToast(err.message, true); }

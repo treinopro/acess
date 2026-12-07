@@ -218,4 +218,22 @@ router.patch('/avaliacao/:pipelineId/dispensar', async (req, res, next) => {
   }
 });
 
+// PATCH /api/pendencias/ajuste-carga/:treinoId/dispensar — tira o aviso de ajuste de carga deste treino
+// (zera o sinal nos exercícios dele). Só volta se o aluno reportar de novo mais de 13 repetições no portal.
+router.patch('/ajuste-carga/:treinoId/dispensar', async (req, res, next) => {
+  try {
+    const result = await db.execute({
+      sql: 'UPDATE treino_exercicios SET precisa_ajuste_carga = 0 WHERE treino_id = ? AND precisa_ajuste_carga = 1',
+      args: [req.params.treinoId],
+    });
+    if (result.rowsAffected === 0) {
+      const existe = await db.execute({ sql: 'SELECT 1 FROM treinos WHERE id = ?', args: [req.params.treinoId] });
+      if (!existe.rows.length) return res.status(404).json({ erro: 'Treino não encontrado.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

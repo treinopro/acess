@@ -77,3 +77,12 @@ test('se a mais recente foi dispensada, não cai para uma avaliação antiga do 
   await chamar('PATCH', '/api/pendencias/avaliacao/p3/dispensar');
   assert.deepStrictEqual((await listar()).map((p) => p.id), ['p2']);
 });
+
+test('dispensar ajuste de carga tira o aviso do treino; treino inexistente dá 404', async () => {
+  await db.execute({ sql: 'INSERT INTO treinos (id, aluno_id, nome) VALUES (?, ?, ?)', args: ['t1', 'a2', 'Treino A'] });
+  await db.execute({ sql: 'INSERT INTO treino_exercicios (id, treino_id, exercicio, precisa_ajuste_carga) VALUES (?, ?, ?, 1)', args: ['e1', 't1', 'Supino'] });
+  assert.ok((await listar()).some((p) => p.tipo === 'ajuste_carga' && p.id === 't1'));
+  assert.strictEqual((await chamar('PATCH', '/api/pendencias/ajuste-carga/t1/dispensar')).status, 200);
+  assert.ok(!(await listar()).some((p) => p.tipo === 'ajuste_carga'));
+  assert.strictEqual((await chamar('PATCH', '/api/pendencias/ajuste-carga/nao-existe/dispensar')).status, 404);
+});

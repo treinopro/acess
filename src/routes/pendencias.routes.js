@@ -43,8 +43,31 @@ function diasDesde(dataHoraSql) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 }
 
-/** A avaliação MAIS RECENTE de cada aluno (por data_avaliacao) — só essa entra em qualquer pendência. */
+// Dispensar avaliação (2026-12-07): a recepção pode tirar da lista uma avaliação
+// (vencida ou com etapa pendente) de aluno que saiu da academia — não tem como
+// avisá-lo. A coluna dispensada_em fica no próprio pipeline: uma avaliação NOVA
+// do mesmo aluno é outro pipeline, então volta a gerar aviso normalmente.
+// A coluna também está em migrate.js; aqui é garantida na primeira chamada para
+// que a tela de Pendências não quebre se o servidor subir sem rodar a migração.
+let colunaDispensadaGarantida = null;
+function garantirColunaDispensada() {
+  if (!colunaDispensadaGarantida) {
+    colunaDispensadaGarantida = db.execute('ALTER TABLE avaliacao_pipeline ADD COLUMN dispensada_em TEXT')
+      .catch((err) => {
+        if (/duplicate column name/i.test(err.message)) return;
+        colunaDispensadaGarantida = null; // tenta de novo na próxima chamada
+        throw err;
+      });
+  }
+  return colunaDispensadaGarantida;
+}
+
+/**
+ * A avaliação MAIS RECENTE de cada aluno (por data_avaliacao) — só essa entra em qualquer pendência.
+ * Se a mais recente foi dispensada, o aluno some da lista (não cai para uma avaliação mais antiga).
+ */
 async function listarPipelinesMaisRecentes() {
+  await garantirColunaDispensada();
   const result = await db.execute(`
     WITH ranked AS (
       SELECT ap.*, a.nome as aluno_nome,
@@ -52,7 +75,7 @@ async function listarPipelinesMaisRecentes() {
       FROM avaliacao_pipeline ap
       JOIN alunos a ON a.id = ap.aluno_id
     )
-    SELECT * FROM ranked WHERE rn = 1
+    SELECT * FROM ranked WHERE rn = 1 AND dispensada_em IS NULL
   `);
   return result.rows;
 }
@@ -170,6 +193,25 @@ router.patch('/avaliacao/:pipelineId/etapa', async (req, res, next) => {
       args: [req.params.pipelineId],
     });
     if (result.rowsAffected === 0) return res.status(404).json({ erro: 'Avaliação não encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/pendencias/avaliacao/:pipelineId/dispensar — tira a avaliação da lista de Pendências
+// (renovação vencida ou etapa pendente). Só vale para esta avaliação: uma nova avaliação do aluno volta a gerar aviso.
+router.patch('/avaliacao/:pipelineId/dispensar', async (req, res, next) => {
+  try {
+    await garantirColunaDispensada();
+    const result = await db.execute({
+      sql: "UPDATE avaliacao_pipeline SET dispensada_em = datetime('now') WHERE id = ? AND dispensada_em IS NULL",
+      args: [req.params.pipelineId],
+    });
+    if (result.rowsAffected === 0) {
+      const existe = await db.execute({ sql: 'SELECT 1 FROM avaliacao_pipeline WHERE id = ?', args: [req.params.pipelineId] });
+      if (!existe.rows.length) return res.status(404).json({ erro: 'Avaliação não encontrada.' });
+    }
     res.json({ ok: true });
   } catch (err) {
     next(err);

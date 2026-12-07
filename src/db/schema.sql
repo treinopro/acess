@@ -145,6 +145,8 @@ CREATE TABLE IF NOT EXISTS avaliacao_pipeline (
   -- src/jobs/avisoRenovacaoAvaliacao.js. Um envio só por pipeline, igual ao
   -- padrão de cobrancas.aviso_vencimento_enviado.
   aviso_renovacao_enviado INTEGER NOT NULL DEFAULT 0,
+  -- Dispensada na aba Pendências (ex.: aluno que saiu da academia): não gera mais pendência.
+  dispensada_em TEXT,
   criado_por TEXT REFERENCES usuarios(id),
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );

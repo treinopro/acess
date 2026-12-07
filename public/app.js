@@ -4233,6 +4233,20 @@ async function carregarPendencias() {
         btnAjustar.addEventListener('click', () => abrirPerfilAluno(p.aluno_id, 'treino'));
         acoes.appendChild(btnAjustar);
       }
+      // Pequeno "×" no canto (igual ao de limpar as caixas de busca): dispensa a avaliação — ex.: aluno que
+      // saiu da academia e não tem como ser avisado. Só vale para esta avaliação; uma nova volta a gerar aviso.
+      if (p.tipo === 'renovacao_avaliacao' || p.tipo === 'etapa_avaliacao') {
+        const btnDispensar = el('<button type="button" class="btn-dispensar-pendencia" title="Dispensar este aviso (aluno que saiu / não precisa mais)" aria-label="Dispensar aviso">&times;</button>');
+        btnDispensar.addEventListener('click', async () => {
+          if (!confirmar(`Dispensar o aviso da avaliação de "${p.aluno_nome}"? Ele some da lista e só volta se o aluno fizer uma nova avaliação.`)) return;
+          try {
+            await api(`/api/pendencias/avaliacao/${p.id}/dispensar`, { method: 'PATCH' });
+            mostrarToast('Aviso dispensado.');
+            carregarPendencias();
+          } catch (err) { mostrarToast(err.message, true); }
+        });
+        acoes.appendChild(btnDispensar);
+      }
       container.appendChild(card);
     });
   } catch (err) { mostrarToast(err.message, true); }

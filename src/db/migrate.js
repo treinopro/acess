@@ -67,6 +67,8 @@ const ALTERACOES_INCREMENTAIS = [
   // comentário detalhado junto da definição de "avaliacao_pipeline" em schema.sql.
   "ALTER TABLE avaliacao_pipeline ADD COLUMN etapa_teste_forca_em TEXT",
   "ALTER TABLE avaliacao_pipeline ADD COLUMN aviso_renovacao_enviado INTEGER NOT NULL DEFAULT 0",
+  // Avaliação dispensada na aba Pendências (aluno que saiu da academia) — ver pendencias.routes.js.
+  "ALTER TABLE avaliacao_pipeline ADD COLUMN dispensada_em TEXT",
   // Reset visual diário do check "concluído" no portal + botão "Concluir
   // treino" (2026-08-24) — ver comentário detalhado junto da definição de
   // "treino_exercicios"/"treino_execucoes" em schema.sql.

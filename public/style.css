@@ -562,3 +562,11 @@ body {
 .btn-assinar-cartao:hover { filter: brightness(1.05); }
 .dialogo-assinatura { max-width: 440px; width: calc(100% - 32px); border: 0; border-radius: 14px; padding: 20px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 .dialogo-assinatura::backdrop { background: rgba(15, 23, 42, .55); }
+
+/* Pendências: "×" pequeno para dispensar um aviso (mesmo visual do × das caixas de busca) */
+.btn-dispensar-pendencia {
+  width: 24px; height: 24px; border: none; background: none; cursor: pointer;
+  color: #98a2b3; font-size: 20px; line-height: 1; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0; align-self: center;
+}
+.btn-dispensar-pendencia:hover { background: #eaecf0; color: #475467; }

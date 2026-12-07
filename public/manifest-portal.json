@@ -1,6 +1,6 @@
 {
-  "name": "Portal do Aluno - Academia Gestão",
-  "short_name": "Portal do Aluno",
+  "name": "Portal Superação",
+  "short_name": "Portal Superação",
   "description": "Portal do aluno: cadastro, matrícula, pagamento, cadastro facial e consulta de treino.",
   "start_url": "/portal.html",
   "display": "standalone",
@@ -8,8 +8,8 @@
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/portal-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/portal-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/portal-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

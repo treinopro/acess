@@ -394,6 +394,15 @@ CREATE TABLE IF NOT EXISTS pagamentos_totem (
 -- Configurações gerais do app (par chave/valor) — nome do app, "licenciado para", etc.
 -- Tabela pequena e genérica de propósito: permite adicionar novas configs no futuro
 -- sem precisar de ALTER TABLE.
+-- Pareamento de aparelhos do totem (2026-11): cada aparelho tem a própria chave (só o hash fica aqui). Ver
+-- src/services/aparelhos.service.js (as tabelas também são criadas sozinhas no primeiro uso).
+CREATE TABLE IF NOT EXISTS aparelhos (
+  id TEXT PRIMARY KEY, nome TEXT NOT NULL, chave_hash TEXT NOT NULL UNIQUE,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')), ultimo_uso TEXT, revogado_em TEXT);
+CREATE TABLE IF NOT EXISTS aparelhos_codigos (
+  id TEXT PRIMARY KEY, codigo_hash TEXT NOT NULL UNIQUE, nome TEXT NOT NULL,
+  expira_em TEXT NOT NULL, usado_em TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
+
 CREATE TABLE IF NOT EXISTS configuracoes (
   chave TEXT PRIMARY KEY,
   valor TEXT
@@ -782,6 +791,19 @@ CREATE TABLE IF NOT EXISTS assinaturas_mp (
   valor_cheio_centavos INTEGER,    -- valor do plano sem desconto (NULL em assinaturas antigas)
   desconto_centavos INTEGER NOT NULL DEFAULT 0, -- desconto por ciclo travado na criação
   frequencia_meses INTEGER NOT NULL,
+  modalidade TEXT NOT NULL DEFAULT 'legado', -- 12_meses | mensal_livre | legado
+  limite_cobrancas INTEGER, -- NULL = assinatura contínua
+  cobrancas_processadas INTEGER NOT NULL DEFAULT 0,
+  data_primeira_cobranca TEXT,
+  cobranca_inicial_id TEXT,
+  valor_anterior_centavos INTEGER,
+  status_anterior_cobranca TEXT,
+  vencimento_anterior TEXT, -- vencimento original (10/20) da conta do cadastro, restaurado se a recorrência não for adiante
+  combo_id TEXT, -- combo escolhido (ex.: avaliacao): o adicional mensal já está somado em valor_centavos
+  combo_nome TEXT,
+  adicional_centavos INTEGER NOT NULL DEFAULT 0,
+  origem TEXT, -- 'portal' (aluno escolheu sozinho) | 'painel' (link gerado pela recepção), define em quanto tempo um checkout parado é cancelado
+  cobranca_inicial_criada INTEGER NOT NULL DEFAULT 0,
   init_point TEXT,
   criado_em TEXT NOT NULL DEFAULT (datetime('now')),
   atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))

@@ -118,7 +118,9 @@
 // v24 (2026-09-02): botao "Chamar professor" no portal (push pro staff via
 // push_subscriptions_staff, ver src/routes/push.routes.js) + botao "🔔
 // Chamado do aluno" no painel do professor (index.html/app.js) pra ativar.
-const CACHE_NAME = 'academia-shell-v24';
+// v25 (2026-12-02): ícone do portal do aluno trocado pelo logotipo da academia (icons/portal-*.png) — sobe a versão para o
+// navegador descartar o cache antigo e pegar o ícone novo.
+const CACHE_NAME = 'academia-shell-v27'; // v26: nome do portal "Portal Superação"; v27 (2026-12-02): ícone e nome do painel ("Gestão Superação") e do totem ("Totem Superação")
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -195,8 +197,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || 'Academia Superação', {
       body: payload.body || '',
-      icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png',
+      icon: 'icons/portal-192.png',
+      badge: 'icons/portal-192.png',
       tag: payload.tag || undefined,
       data: { url: payload.url || '/portal.html' },
     })

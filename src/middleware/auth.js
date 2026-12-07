@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const { verificarToken } = require('../utils/jwt');
+const ticketsSse = require('../services/ticketsSse.service');
+const aparelhos = require('../services/aparelhos.service');
 
 // Comparação de string em tempo constante — evita, em teoria, ataques de
 // timing pra descobrir um segredo caractere por caractere (risco baixo na
@@ -50,6 +52,42 @@ function autenticarTerminal(req, res, next) {
   return next();
 }
 
+// 2026-11: o TERMINAL_TOKEN ficou PÚBLICO durante muito tempo (estava escrito em public/terminal.js). Por isso:
+//   - rotas do TABLET (autenticarTotem): aceitam a chave do aparelho pareado (cabeçalho X-Device-Key). O token
+//     antigo só vale enquanto TERMINAL_TOKEN_LEGADO_ATIVO não for "0" (período de transição);
+//   - rotas do AGENTE da catraca (autenticarTerminal, acima): continuam com o token, que passa a ser SECRETO
+//     (fica só no .env do servidor e do agente) depois de trocado.
+function terminalLegadoAtivo() {
+  return process.env.TERMINAL_TOKEN_LEGADO_ATIVO !== '0';
+}
+
+async function chaveDeAparelhoValida(req) {
+  const aparelho = await aparelhos.validarChave(req.headers['x-device-key']);
+  if (aparelho) req.aparelho = aparelho;
+  return Boolean(aparelho);
+}
+
+async function autenticarTotem(req, res, next) {
+  try {
+    if (await chaveDeAparelhoValida(req)) return next();
+    if (terminalLegadoAtivo() && segredosIguais(req.headers['x-terminal-token'], process.env.TERMINAL_TOKEN)) return next();
+    return res.status(401).json({ erro: 'Aparelho não pareado. Peça um código de pareamento à recepção.', precisa_parear: true });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function autenticarTotemOuCadastroPublico(req, res, next) {
+  try {
+    if (await chaveDeAparelhoValida(req)) return next();
+    if (terminalLegadoAtivo() && segredosIguais(req.headers['x-terminal-token'], process.env.TERMINAL_TOKEN)) return next();
+    if (segredosIguais(req.headers['x-cadastro-token'], process.env.CADASTRO_PUBLICO_TOKEN)) return next();
+    return res.status(401).json({ erro: 'Token inválido ou não informado.', precisa_parear: !req.headers['x-cadastro-token'] });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 // Autenticação por segredo compartilhado para a página pública de auto-cadastro
 // pelo celular (public/cadastro-mobile.js, aberta via QR "Usar seu cel" no
 // totem). Segredo separado do TERMINAL_TOKEN de propósito: diferente do
@@ -92,20 +130,17 @@ function autenticarTerminalOuCadastroPublico(req, res, next) {
 // transporte muda (mesmo padrão já usado pelo TERMINAL_TOKEN do totem em
 // GET /api/terminal/eventos/stream).
 function autenticarAdminPorQuery(req, res, next) {
-  const token = req.query.token;
-  if (!token) {
-    return res.status(401).json({ erro: 'Token não informado.' });
+  // 2026-11: o JWT NÃO vai mais na URL (aparecia nos logs). A conexão se abre com ?ticket=, um código de uso único
+  // e de 30 s emitido por POST /api/terminal/admin/eventos/ticket (esse sim autenticado por cabeçalho).
+  const usuario = ticketsSse.consumir(req.query.ticket);
+  if (!usuario) {
+    return res.status(401).json({ erro: 'Código de conexão inválido, expirado ou já usado.' });
   }
-  try {
-    const usuario = verificarToken(token);
-    if (usuario.papel !== 'admin') {
-      return res.status(403).json({ erro: 'Apenas administradores podem realizar esta ação.' });
-    }
-    req.usuario = usuario;
-    return next();
-  } catch (err) {
-    return res.status(401).json({ erro: 'Token inválido ou expirado.' });
+  if (usuario.papel !== 'admin') {
+    return res.status(403).json({ erro: 'Apenas administradores podem realizar esta ação.' });
   }
+  req.usuario = usuario;
+  return next();
 }
 
 module.exports = {
@@ -115,4 +150,7 @@ module.exports = {
   autenticarCadastroPublico,
   autenticarTerminalOuCadastroPublico,
   autenticarAdminPorQuery,
+  autenticarTotem,
+  autenticarTotemOuCadastroPublico,
+  terminalLegadoAtivo,
 };

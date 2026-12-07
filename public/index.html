@@ -3,14 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Academia Gestão</title>
+  <title>Gestão Superação</title>
+  <meta name="apple-mobile-web-app-title" content="Gestão Superação">
+  <meta name="application-name" content="Gestão Superação">
   <link rel="stylesheet" href="style.css" />
 
   <!-- PWA: permite "Instalar app"/"Adicionar à tela inicial" no painel
        administrativo (mesmo mecanismo do totem, ver terminal.html). -->
   <link rel="manifest" href="manifest-painel.json">
-  <link rel="icon" href="icons/icon-512.png">
-  <link rel="apple-touch-icon" href="icons/icon-512.png">
+  <link rel="icon" href="icons/superacao-192.png">
+  <link rel="apple-touch-icon" href="icons/superacao-180.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -1012,6 +1014,14 @@
               <option value="estornado">Estornado</option>
             </select>
           </div>
+          <div style="flex:1;min-width:160px">
+            <label>Tipo de plano</label>
+            <select id="filtro-conta-tipo">
+              <option value="">Todos</option>
+              <option value="recorrencia">💳 Recorrência (cartão)</option>
+              <option value="normal">Plano normal (Pix/balcão)</option>
+            </select>
+          </div>
         </div>
         <p style="margin:0 0 12px;color:#667085;font-size:13px">Mostrando contas do período selecionado acima. O período escolhido fica valendo até você trocar por outro.</p>
 
@@ -1254,6 +1264,14 @@
               </select>
             </div>
             <div>
+              <label>Tipo de plano</label>
+              <select id="rel-fin-tipo-plano">
+                <option value="">Todos</option>
+                <option value="recorrencia">Recorrência (cartão)</option>
+                <option value="normal">Plano normal</option>
+              </select>
+            </div>
+            <div>
               <label>Ordenar por</label>
               <select id="rel-fin-ordenar">
                 <option value="vencimento">Vencimento</option>
@@ -1440,7 +1458,7 @@
       <section id="secao-biblioteca" class="secao oculto">
         <div class="secao-topo">
           <h2>Biblioteca de Exercícios</h2>
-          <button class="btn-primario" id="btn-novo-exercicio-lib">+ Novo exercício</button>
+          <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-secundario" id="btn-exportar-treinopro" type="button" title="Baixa um arquivo com toda a biblioteca para importar no Treino pro">Exportar para o Treino pro</button><button class="btn-primario" id="btn-novo-exercicio-lib">+ Novo exercício</button></span>
         </div>
         <p style="color:#667085;font-size:13px;margin-top:0">Catálogo único de exercícios com vídeo de execução. Ao montar um treino na aba "Treino" do perfil do aluno, dá pra escolher um exercício direto daqui — o vídeo e a imagem já vêm preenchidos.</p>
 
@@ -1452,6 +1470,8 @@
             <div>
               <label>Grupo muscular *</label>
               <select id="lib-grupo" required></select>
+              <label style="margin-top:8px">Também aparece em (opcional)</label>
+              <div id="lib-grupos-extras"></div>
             </div>
             <div>
               <label>Equipamento</label>
@@ -1494,6 +1514,10 @@
           </div>
         </form>
 
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 0">
+          <input type="search" id="lib-busca" placeholder="Pesquisar por nome ou grupo (ex.: rosca, costas, tríceps)" autocomplete="off" style="flex:1 1 280px;min-width:0" />
+          <span id="lib-contagem" style="color:#667085;font-size:13px"></span>
+        </div>
         <div class="chip-group" id="lib-filtro-grupos" style="display:flex;gap:6px;flex-wrap:wrap;margin:14px 0"></div>
         <div class="lib-grid" id="lib-grid"></div>
       </section>
@@ -1912,6 +1936,28 @@
           <h2>Configurações</h2>
         </div>
 
+        <div class="form-painel" id="bloco-aparelhos">
+          <h3 style="margin-top:0">Aparelhos do totem</h3>
+          <p style="margin:0 0 10px;color:#667085;font-size:13px">
+            Cada tablet ou celular usado como totem precisa ser <b>pareado</b>: gere um código aqui e digite na tela
+            "Parear este aparelho" que aparece nele (o código vale 10 minutos e só funciona uma vez). Se perder um
+            aparelho, revogue-o na lista e ele para de funcionar na hora.
+          </p>
+          <div class="form-acoes" style="align-items:flex-end">
+            <div style="flex:1;min-width:200px"><label>Nome do aparelho</label><input id="aparelho-nome" maxlength="60" placeholder="ex: Tablet da recepção" /></div>
+            <button type="button" class="btn-primario" id="btn-aparelho-codigo">Gerar código de pareamento</button>
+          </div>
+          <div id="aparelho-codigo-box" class="oculto" style="margin:12px 0;padding:14px;border:2px dashed #16a34a;border-radius:12px;text-align:center">
+            <div style="font-size:12px;color:#667085">Digite este código no aparelho:</div>
+            <div id="aparelho-codigo-texto" style="font-size:34px;letter-spacing:5px;font-weight:700;font-family:monospace"></div>
+            <div id="aparelho-codigo-validade" style="font-size:12px;color:#667085"></div>
+          </div>
+          <table class="tabela" style="margin-top:12px">
+            <thead><tr><th>Aparelho</th><th>Pareado em</th><th>Último uso</th><th></th></tr></thead>
+            <tbody id="lista-aparelhos"><tr><td colspan="4">Carregando...</td></tr></tbody>
+          </table>
+        </div>
+
         <form id="form-config-app" class="form-painel">
           <h3 style="margin-top:0">Identidade do app</h3>
           <div class="grid-2">
@@ -2214,6 +2260,26 @@
           </form>
         </div>
 
+        <form class="form-painel" id="form-planos-recorrencia-cadastro">
+          <h3 style="margin-top:0">📋 Modalidades recorrentes para novos cadastros</h3>
+          <p style="margin-top:0;color:#667085;font-size:13px">Cadastre as opções que aparecem depois que o aluno conclui o cadastro. O valor informado é mensal; deixe o número de cobranças vazio para uma assinatura sem prazo definido. Descontos e condições são congelados no contrato de cada aluno.</p>
+          <div id="lista-planos-recorrencia-cadastro"></div>
+          <div class="form-acoes">
+            <button type="button" class="btn-secundario" id="btn-adicionar-plano-recorrencia">+ Adicionar modalidade</button>
+            <button type="submit" class="btn-primario">Salvar modalidades recorrentes</button>
+          </div>
+        </form>
+
+        <form class="form-painel" id="form-combos-recorrencia">
+          <h3 style="margin-top:0">🎁 Combos (adicional mensal)</h3>
+          <p style="margin-top:0;color:#667085;font-size:13px">Opções que o aluno pode somar à modalidade, como a avaliação física. O adicional é mensal e entra no valor da assinatura (ex.: avaliação de R$ 120 em 3 meses = R$ 40 por mês). Mudar um combo vale só para novas adesões.</p>
+          <div id="lista-combos-recorrencia"></div>
+          <div class="form-acoes">
+            <button type="button" class="btn-secundario" id="btn-adicionar-combo">+ Adicionar combo</button>
+            <button type="submit" class="btn-primario">Salvar combos</button>
+          </div>
+        </form>
+
         <form class="form-painel" id="form-oferta-assinatura">
           <h3 style="margin-top:0">💳 Pagamento automático — oferta e desconto</h3>
           <p style="margin-top:0;color:#667085;font-size:13px">
@@ -2224,9 +2290,9 @@
             O recurso ainda está desligado no servidor (variável <code>MERCADOPAGO_ASSINATURAS=1</code>). Você já pode editar a oferta; o botão só aparece para os alunos depois que ele for ligado.
           </p>
 
-          <h3>Desconto para quem assinar</h3>
+          <h3>Desconto legado para assinaturas sem modalidade específica</h3>
           <label style="display:flex;gap:8px;align-items:center;font-weight:600">
-            <input type="checkbox" id="oferta-desc-ativo" style="width:auto" /> Dar desconto a quem optar pelo pagamento automático
+            <input type="checkbox" id="oferta-desc-ativo" style="width:auto" /> Aplicar desconto às assinaturas criadas sem modalidade cadastrada
           </label>
           <div id="oferta-desc-bloco" class="oculto" style="display:none;gap:10px;flex-wrap:wrap;margin-top:8px">
             <div>
@@ -2780,6 +2846,7 @@
   <script src="vendor/onnx/runtime/ort.wasm.min.js"></script>
   <script src="facial-sface.js"></script>
   <script src="facial-guiado.js"></script>
+  <script src="busca-fonetica.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

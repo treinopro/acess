@@ -4392,6 +4392,12 @@ document.getElementById('btn-periodizacao-modelo-ciclo').addEventListener('click
   } catch (err) { mostrarToast(err.message, true); }
 });
 
+// O ajuste automático por fase (% de séries/carga/intervalo) existe só no programa de ciclo (endometriose).
+function periodizacaoComAjuste() {
+  const p = periodizacaoAtual && periodizacaoAtual.programa;
+  return Boolean(p && p.tipo === 'ciclo');
+}
+
 function renderizarFasesPeriodizacaoEdicao() {
   const box = document.getElementById('per-fases');
   box.innerHTML = '';
@@ -4408,10 +4414,19 @@ function renderizarFasesPeriodizacaoEdicao() {
         </div>
         <label style="font-size:12px;margin-top:4px">Orientação (o aluno vê no portal)</label>
         <input data-c="observacao" value="${escapeHtml(f.observacao || '')}" />
+        ${periodizacaoComAjuste() ? `
+        <div style="margin-top:6px;font-size:12px;color:#475467">Ajuste automático desta fase, sobre o treino normal (100 = sem mudança):</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="width:110px"><label style="font-size:12px">% das séries</label><input data-c="pct_series" type="number" min="10" max="200" value="${f.pct_series ?? 100}" /></div>
+          <div style="width:110px"><label style="font-size:12px">% da carga</label><input data-c="pct_carga" type="number" min="10" max="200" value="${f.pct_carga ?? 100}" /></div>
+          <div style="width:120px"><label style="font-size:12px">% do intervalo</label><input data-c="pct_intervalo" type="number" min="50" max="300" value="${f.pct_intervalo ?? 100}" /></div>
+        </div>` : ''}
       </div>`);
     linha.querySelectorAll('[data-c]').forEach((inp) => inp.addEventListener('input', () => {
       const c = inp.dataset.c;
-      f[c] = c === 'duracao_dias' ? (inp.value ? Number(inp.value) : null) : inp.value;
+      if (c === 'duracao_dias') f[c] = inp.value ? Number(inp.value) : null;
+      else if (c.startsWith('pct_')) f[c] = inp.value ? Number(inp.value) : 100;
+      else f[c] = inp.value;
     }));
     linha.querySelector('[data-a="subir"]').addEventListener('click', () => { if (i > 0) { [periodizacaoFasesEdicao[i - 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i - 1]]; renderizarFasesPeriodizacaoEdicao(); } });
     linha.querySelector('[data-a="descer"]').addEventListener('click', () => { if (i < periodizacaoFasesEdicao.length - 1) { [periodizacaoFasesEdicao[i + 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i + 1]]; renderizarFasesPeriodizacaoEdicao(); } });
@@ -4464,6 +4479,7 @@ document.getElementById('form-periodizacao').addEventListener('submit', async (e
   const fases = periodizacaoFasesEdicao.map((f) => ({
     id: f.id || undefined, nome: String(f.nome || '').trim(), duracao_dias: f.duracao_dias || null,
     rpe_alvo: String(f.rpe_alvo || '').trim() || null, observacao: String(f.observacao || '').trim() || null,
+    ...(periodizacaoComAjuste() ? { pct_series: Number(f.pct_series ?? 100), pct_carga: Number(f.pct_carga ?? 100), pct_intervalo: Number(f.pct_intervalo ?? 100) } : {}),
   }));
   if (fases.some((f) => !f.nome)) { mostrarToast('Dê um nome a todas as fases.', true); return; }
   try {

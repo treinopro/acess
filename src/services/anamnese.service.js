@@ -224,7 +224,11 @@ async function criarProgramaCiclo(alunoId, { substituir = false } = {}) {
   await db.execute({ sql: "INSERT INTO periodizacoes (id, aluno_id, nome, modo, data_inicio, repetir, tipo) VALUES (?, ?, ?, 'manual', ?, 1, 'ciclo')", args: [id, alunoId, NOME_PROGRAMA_CICLO, periodizacao.hojeBrasilia()] });
   for (let i = 0; i < FASES_CICLO.length; i += 1) {
     const f = FASES_CICLO[i];
-    await db.execute({ sql: 'INSERT INTO periodizacao_fases (id, periodizacao_id, nome, ordem, duracao_dias, rpe_alvo, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)', args: [uuid(), id, f.nome, i, f.duracao_dias, f.rpe_alvo, f.observacao] });
+    const aj = periodizacao.AJUSTE_PADRAO_CICLO[f.nome] || { series: 100, carga: 100, intervalo: 100 };
+    await db.execute({
+      sql: 'INSERT INTO periodizacao_fases (id, periodizacao_id, nome, ordem, duracao_dias, rpe_alvo, observacao, pct_series, pct_carga, pct_intervalo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      args: [uuid(), id, f.nome, i, f.duracao_dias, f.rpe_alvo, f.observacao, aj.series, aj.carga, aj.intervalo],
+    });
   }
   return { criado: true, programaId: id };
 }

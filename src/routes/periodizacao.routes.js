@@ -26,6 +26,10 @@ const faseSchema = z.object({
   duracao_dias: z.number().int().min(1).max(730).optional().nullable(),
   rpe_alvo: z.string().trim().max(20).optional().nullable().transform((v) => (v ? v : null)),
   observacao: texto,
+  // Ajuste automático (% sobre a prescrição normal); omitido = mantém o que já estava gravado.
+  pct_series: z.number().int().min(10).max(200).optional().nullable(),
+  pct_carga: z.number().int().min(10).max(200).optional().nullable(),
+  pct_intervalo: z.number().int().min(50).max(300).optional().nullable(),
 });
 const programaSchema = z.object({
   nome: z.string().trim().min(1).max(80),
@@ -55,7 +59,10 @@ async function resumoDoAluno(alunoId) {
       id: programa.id, nome: programa.nome, modo: programa.modo, tipo: programa.tipo || 'geral', data_inicio: programa.data_inicio,
       repetir: Boolean(programa.repetir), fase_manual_id: programa.fase_manual_id || null,
     },
-    fases: fases.map((f) => ({ id: f.id, nome: f.nome, duracao_dias: f.duracao_dias, rpe_alvo: f.rpe_alvo, observacao: f.observacao })),
+    fases: fases.map((f) => ({
+      id: f.id, nome: f.nome, duracao_dias: f.duracao_dias, rpe_alvo: f.rpe_alvo, observacao: f.observacao,
+      pct_series: f.pct_series ?? 100, pct_carga: f.pct_carga ?? 100, pct_intervalo: f.pct_intervalo ?? 100,
+    })),
     atual: ctx.resumo,
     permite_ciclo: permiteCiclo,
     motivo_sem_ciclo: motivoSemCiclo,
@@ -88,11 +95,17 @@ router.put('/aluno/:alunoId', async (req, res, next) => {
       const f = dados.fases[i];
       if (f.id && idsAtuais.has(f.id)) {
         idsMantidos.add(f.id);
-        await db.execute({ sql: 'UPDATE periodizacao_fases SET nome = ?, ordem = ?, duracao_dias = ?, rpe_alvo = ?, observacao = ? WHERE id = ?', args: [f.nome, i, f.duracao_dias ?? null, f.rpe_alvo, f.observacao, f.id] });
+        await db.execute({
+          sql: 'UPDATE periodizacao_fases SET nome = ?, ordem = ?, duracao_dias = ?, rpe_alvo = ?, observacao = ?, pct_series = COALESCE(?, pct_series), pct_carga = COALESCE(?, pct_carga), pct_intervalo = COALESCE(?, pct_intervalo) WHERE id = ?',
+          args: [f.nome, i, f.duracao_dias ?? null, f.rpe_alvo, f.observacao, f.pct_series ?? null, f.pct_carga ?? null, f.pct_intervalo ?? null, f.id],
+        });
       } else {
         const novoId = uuid();
         idsMantidos.add(novoId);
-        await db.execute({ sql: 'INSERT INTO periodizacao_fases (id, periodizacao_id, nome, ordem, duracao_dias, rpe_alvo, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)', args: [novoId, programaId, f.nome, i, f.duracao_dias ?? null, f.rpe_alvo, f.observacao] });
+        await db.execute({
+          sql: 'INSERT INTO periodizacao_fases (id, periodizacao_id, nome, ordem, duracao_dias, rpe_alvo, observacao, pct_series, pct_carga, pct_intervalo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          args: [novoId, programaId, f.nome, i, f.duracao_dias ?? null, f.rpe_alvo, f.observacao, f.pct_series ?? null, f.pct_carga ?? null, f.pct_intervalo ?? null],
+        });
       }
     }
     for (const id of idsAtuais) {

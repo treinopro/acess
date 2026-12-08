@@ -62,11 +62,41 @@ const DDL = [
   'CREATE INDEX IF NOT EXISTS idx_periodizacao_fases_prog ON periodizacao_fases(periodizacao_id)',
 ];
 
+// Ajuste automático por fase (2026-12-08): percentuais aplicados sobre a prescrição NORMAL do exercício
+// (séries, carga, intervalo). 100 = sem mudança; intervalo 120 = +20%. Vale quando o professor não preencheu
+// à mão aquele campo do exercício naquela fase.
+const COLUNAS_AJUSTE = ['pct_series', 'pct_carga', 'pct_intervalo'];
+// Padrão do programa de ciclo (endometriose). O professor pode editar por fase no modal de Periodização.
+const AJUSTE_PADRAO_CICLO = {
+  Menstrual: { series: 60, carga: 70, intervalo: 120 },
+  Folicular: { series: 100, carga: 100, intervalo: 100 },
+  'Ovulatória': { series: 100, carga: 95, intervalo: 100 },
+  'Lútea': { series: 75, carga: 85, intervalo: 100 },
+};
+
+async function garantirColunasAjuste() {
+  for (const coluna of COLUNAS_AJUSTE) {
+    try { await db.execute(`ALTER TABLE periodizacao_fases ADD COLUMN ${coluna} INTEGER`); } catch (err) {
+      if (!/duplicate column name/i.test(String(err.message || err))) throw err;
+    }
+  }
+  // Programas de ciclo criados antes deste recurso: aplica o padrão uma vez (só onde nada foi definido ainda).
+  for (const [nome, a] of Object.entries(AJUSTE_PADRAO_CICLO)) {
+    await db.execute({
+      sql: `UPDATE periodizacao_fases SET pct_series = ?, pct_carga = ?, pct_intervalo = ?
+            WHERE nome = ? AND pct_series IS NULL AND pct_carga IS NULL AND pct_intervalo IS NULL
+              AND periodizacao_id IN (SELECT id FROM periodizacoes WHERE tipo = 'ciclo')`,
+      args: [a.series, a.carga, a.intervalo, nome],
+    });
+  }
+}
+
 let tabelasGarantidas = null;
 function garantirTabelas() {
   if (!tabelasGarantidas) {
     tabelasGarantidas = (async () => {
       for (const sql of DDL) await db.execute(sql);
+      await garantirColunasAjuste();
     })().catch((err) => { tabelasGarantidas = null; throw err; });
   }
   return tabelasGarantidas;
@@ -148,13 +178,65 @@ function aplicarProgressao(carga, regra, diasNaFase) {
   return { carga: `${formatarNumero(valor)}${lida.sufixo}`, passos };
 }
 
-/** Prescrição do exercício hoje: base + o que a fase sobrescreve + progressão. */
-function prescricaoEfetiva(exercicio, sobrescritaFase, regra, diasNaFase) {
-  const pegar = (campo) => {
+const pctValido = (p) => Number.isFinite(Number(p)) && p !== null && p !== '' && Number(p) !== 100;
+
+/** "3x10" → número de séries × pct (arredonda, mínimo 1); as repetições não mudam. Texto fora do padrão fica como está. */
+function ajustarSeries(valor, pct) {
+  if (!pctValido(pct)) return valor;
+  const m = /^(\s*)(\d+)(.*)$/.exec(String(valor == null ? '' : valor));
+  if (!m) return valor;
+  return `${m[1]}${Math.max(1, Math.round(Number(m[2]) * Number(pct) / 100))}${m[3]}`;
+}
+
+/** "20", "12,5 kg" → × pct, arredondado a 0,5. Faixas ("20-25kg"), "peso corporal" etc. ficam como estão. */
+function ajustarCarga(valor, pct) {
+  if (!pctValido(pct)) return valor;
+  const m = /^\s*(\d+(?:[.,]\d+)?)(\s*[a-zA-Z%]*)\s*$/.exec(String(valor == null ? '' : valor));
+  if (!m) return valor;
+  const novo = Math.max(0, Math.round(parseFloat(m[1].replace(',', '.')) * Number(pct) / 100 * 2) / 2);
+  return `${formatarNumero(novo)}${m[2]}`;
+}
+
+/** "60s", "90 seg", "1,5min" → × pct (segundos arredondados a 5). Formatos como "1:30" ficam como estão. */
+function ajustarIntervalo(valor, pct) {
+  if (!pctValido(pct)) return valor;
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(s|seg|segundos|min|m)?\s*$/i.exec(String(valor == null ? '' : valor));
+  if (!m) return valor;
+  const unidade = m[2] || '';
+  const minutos = /^m/i.test(unidade) && !/^s/i.test(unidade);
+  const v = parseFloat(m[1].replace(',', '.')) * Number(pct) / 100;
+  const novo = minutos ? Math.round(v * 100) / 100 : Math.max(5, Math.round(v / 5) * 5);
+  return `${formatarNumero(novo)}${unidade}`;
+}
+
+/** Texto curto do ajuste da fase, ex.: "séries 60%, carga 70%, intervalo +20%". Vazio se a fase não ajusta nada. */
+function descreverAjuste(fase) {
+  const partes = [];
+  if (pctValido(fase.pct_series)) partes.push(`séries ${fase.pct_series}%`);
+  if (pctValido(fase.pct_carga)) partes.push(`carga ${fase.pct_carga}%`);
+  if (pctValido(fase.pct_intervalo)) {
+    const d = Number(fase.pct_intervalo) - 100;
+    partes.push(`intervalo ${d > 0 ? '+' : ''}${d}%`);
+  }
+  return partes.join(', ');
+}
+
+/**
+ * Prescrição do exercício hoje: base → ajuste percentual da fase (só nos campos que o professor NÃO preencheu à mão
+ * naquela fase) → progressão de carga.
+ */
+function prescricaoEfetiva(exercicio, sobrescritaFase, regra, diasNaFase, ajusteFase) {
+  const preenchido = (campo) => {
     const v = sobrescritaFase && sobrescritaFase[campo];
-    return v != null && String(v).trim() !== '' ? v : exercicio[campo];
+    return v != null && String(v).trim() !== '';
   };
+  const pegar = (campo) => (preenchido(campo) ? sobrescritaFase[campo] : exercicio[campo]);
   const base = { series: pegar('series'), carga: pegar('carga'), intervalo: pegar('intervalo'), observacao: pegar('observacao') };
+  if (ajusteFase) {
+    if (!preenchido('series')) base.series = ajustarSeries(base.series, ajusteFase.pct_series);
+    if (!preenchido('carga')) base.carga = ajustarCarga(base.carga, ajusteFase.pct_carga);
+    if (!preenchido('intervalo')) base.intervalo = ajustarIntervalo(base.intervalo, ajusteFase.pct_intervalo);
+  }
   const { carga, passos } = aplicarProgressao(base.carga, regra, diasNaFase);
   return { ...base, carga, progressao_passos: passos };
 }
@@ -191,18 +273,22 @@ async function contextoDoAluno(alunoId, hoje = hojeBrasilia()) {
   const resumo = {
     nome: programa.nome,
     modo: programa.modo,
-    fase: { id: atual.fase.id, nome: atual.fase.nome, rpe_alvo: atual.fase.rpe_alvo || null, observacao: atual.fase.observacao || null },
+    fase: {
+      id: atual.fase.id, nome: atual.fase.nome, rpe_alvo: atual.fase.rpe_alvo || null, observacao: atual.fase.observacao || null,
+      ajuste: descreverAjuste(atual.fase) || null,
+    },
     semana_na_fase: Math.floor(atual.dias_na_fase / 7) + 1,
     dia_na_fase: atual.dias_na_fase + 1,
     dias_total_fase: atual.dias_total_fase,
     encerrado: Boolean(atual.encerrado),
     aguardando_inicio: Boolean(atual.aguardando_inicio),
   };
-  const aplicar = (ex) => ({ ...ex, ...prescricaoEfetiva(ex, sobrescritas.get(ex.id), regras.get(ex.id), atual.dias_na_fase) });
+  const aplicar = (ex) => ({ ...ex, ...prescricaoEfetiva(ex, sobrescritas.get(ex.id), regras.get(ex.id), atual.dias_na_fase, atual.fase) });
   return { resumo, aplicar };
 }
 
 module.exports = {
   DDL, garantirTabelas, hojeBrasilia, diasEntre, descobrirFaseAtual, lerCarga, aplicarProgressao,
   prescricaoEfetiva, obterProgramaAtivo, contextoDoAluno,
+  AJUSTE_PADRAO_CICLO, ajustarSeries, ajustarCarga, ajustarIntervalo, descreverAjuste,
 };

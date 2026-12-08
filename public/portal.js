@@ -937,6 +937,7 @@ function htmlFasePeriodizacao() {
     '<div style="font-weight:800;font-size:17px">Fase: ' + escapeHtml(p.fase.nome) + (p.modo === 'calendario' ? ' · semana ' + p.semana_na_fase : '') + '</div>' +
     (p.fase.rpe_alvo ? '<div style="font-size:14px;margin-top:2px">Esforço alvo (RPE): ' + escapeHtml(p.fase.rpe_alvo) + '</div>' : '') +
     (p.fase.observacao ? '<div style="font-size:14px;color:#cbd5e1;margin-top:4px">' + escapeHtml(p.fase.observacao) + '</div>' : '') +
+    (p.fase.ajuste ? '<div style="font-size:13px;color:#6ee7b7;margin-top:6px">Treino ajustado para esta fase (' + escapeHtml(p.fase.ajuste) + '). Os valores abaixo já estão ajustados.</div>' : '') +
     '</div>';
 }
 

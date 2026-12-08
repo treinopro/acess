@@ -162,3 +162,53 @@ test('API: dados inválidos são recusados', async () => {
   assert.strictEqual((await chamar('PUT', '/api/periodizacao/aluno/al1', { nome: 'X', modo: 'calendario', data_inicio: 'ontem', fases: [] })).status, 400);
   assert.strictEqual((await chamar('PUT', '/api/periodizacao/aluno/nao-existe', { nome: 'X', modo: 'manual', data_inicio: '2026-01-01', fases: [{ nome: 'A' }] })).status, 404);
 });
+
+// ---------- ajuste automático por fase (percentuais) ----------
+test('ajuste por fase: séries, carga e intervalo seguem o percentual e ignoram o que não é número', () => {
+  assert.strictEqual(svc.ajustarSeries('3x10', 60), '2x10');
+  assert.strictEqual(svc.ajustarSeries('3x10', 75), '2x10');
+  assert.strictEqual(svc.ajustarSeries('1x12', 60), '1x12'); // nunca abaixo de 1 série
+  assert.strictEqual(svc.ajustarSeries('3x10', 100), '3x10');
+  assert.strictEqual(svc.ajustarSeries('3x10', null), '3x10');
+  assert.strictEqual(svc.ajustarCarga('20', 70), '14');
+  assert.strictEqual(svc.ajustarCarga('12,5 kg', 70), '9 kg'); // 8,75 → 9 (arredonda a 0,5)
+  assert.strictEqual(svc.ajustarCarga('20kg', 95), '19kg');
+  assert.strictEqual(svc.ajustarCarga('peso corporal', 70), 'peso corporal');
+  assert.strictEqual(svc.ajustarCarga('20-25kg', 70), '20-25kg'); // faixa fica como está
+  assert.strictEqual(svc.ajustarIntervalo('60s', 120), '70s');
+  assert.strictEqual(svc.ajustarIntervalo('1:30', 120), '1:30');
+  assert.strictEqual(svc.ajustarIntervalo('1min', 120), '1,2min');
+  assert.strictEqual(svc.descreverAjuste({ pct_series: 60, pct_carga: 70, pct_intervalo: 120 }), 'séries 60%, carga 70%, intervalo +20%');
+  assert.strictEqual(svc.descreverAjuste({ pct_series: 100, pct_carga: 100, pct_intervalo: 100 }), '');
+});
+
+test('ajuste por fase: o que o professor preencheu na fase vale no lugar do percentual; progressão vem depois', () => {
+  const ex = { series: '3x10', carga: '20', intervalo: '60s', observacao: null };
+  const fase = { pct_series: 60, pct_carga: 70, pct_intervalo: 120 };
+  const so = svc.prescricaoEfetiva(ex, null, null, 0, fase);
+  assert.deepStrictEqual([so.series, so.carga, so.intervalo], ['2x10', '14', '70s']);
+  const manual = svc.prescricaoEfetiva(ex, { series: '4x8' }, null, 0, fase);
+  assert.deepStrictEqual([manual.series, manual.carga], ['4x8', '14']); // série à mão; carga segue o percentual
+  const prog = svc.prescricaoEfetiva(ex, null, { incremento: 2, unidade: 'kg', cada_semanas: 1, limite: null }, 14, fase);
+  assert.strictEqual(prog.carga, '18'); // 14 + 2 kg × 2 semanas
+});
+
+test('API: programa de ciclo sai com o ajuste padrão por fase e o treino de hoje vem ajustado', async () => {
+  const anamnese = require('../src/services/anamnese.service');
+  const alunoId = 'aluno-ciclo-ajuste';
+  await db.execute({ sql: "INSERT INTO alunos (id, nome, cpf) VALUES (?, 'Aluna Ciclo', '99999999999')", args: [alunoId] });
+  await anamnese.garantirTabelas();
+  await db.execute({ sql: "INSERT INTO anamnese_aluno (aluno_id, solicitada_em, respondida_em, respostas, endometriose) VALUES (?, datetime('now'), datetime('now'), '{}', 1)", args: [alunoId] });
+  await anamnese.criarProgramaCiclo(alunoId, { substituir: true });
+  const { programa, fases } = await svc.obterProgramaAtivo(alunoId);
+  assert.strictEqual(programa.tipo, 'ciclo');
+  const por = Object.fromEntries(fases.map((f) => [f.nome, [f.pct_series, f.pct_carga, f.pct_intervalo]]));
+  assert.deepStrictEqual(por.Menstrual, [60, 70, 120]);
+  assert.deepStrictEqual(por['Lútea'], [75, 85, 100]);
+  assert.deepStrictEqual(por.Folicular, [100, 100, 100]);
+  await db.execute({ sql: 'UPDATE periodizacoes SET fase_manual_id = ?, fase_manual_desde = ? WHERE id = ?', args: [fases.find((f) => f.nome === 'Menstrual').id, svc.hojeBrasilia(), programa.id] });
+  const ctx = await svc.contextoDoAluno(alunoId);
+  assert.strictEqual(ctx.resumo.fase.ajuste, 'séries 60%, carga 70%, intervalo +20%');
+  const ef = ctx.aplicar({ id: 'x', series: '3x10', carga: '20', intervalo: '60s', observacao: null });
+  assert.deepStrictEqual([ef.series, ef.carga, ef.intervalo], ['2x10', '14', '70s']);
+});

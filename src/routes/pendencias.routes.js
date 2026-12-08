@@ -80,6 +80,32 @@ async function listarPipelinesMaisRecentes() {
   return result.rows;
 }
 
+/**
+ * Data da avaliação mais recente de cada aluno, olhando TODAS as fontes: avaliações do cadastro, o pipeline
+ * e o AvaliaPro (mesmo banco). Uma avaliação nova feita fora do pipeline também resolve a renovação.
+ * Devolve Map(aluno_id -> 'AAAA-MM-DD').
+ */
+async function ultimaAvaliacaoPorAluno() {
+  const mapa = new Map();
+  const somar = (alunoId, data) => {
+    const d = String(data || '').slice(0, 10);
+    if (alunoId && d && (!mapa.has(alunoId) || d > mapa.get(alunoId))) mapa.set(alunoId, d);
+  };
+  const consultas = [
+    'SELECT aluno_id, MAX(data_avaliacao) AS d FROM avaliacoes_fisicas GROUP BY aluno_id',
+    'SELECT aluno_id, MAX(data_avaliacao) AS d FROM avaliacao_pipeline GROUP BY aluno_id',
+    "SELECT v.externo_id AS aluno_id, MAX(ax.data) AS d FROM avaliacoes ax JOIN avaliandos v ON v.id = ax.avaliando_id WHERE v.origem = 'academia' GROUP BY v.externo_id",
+  ];
+  for (const sql of consultas) {
+    try {
+      (await db.execute(sql)).rows.forEach((r) => somar(r.aluno_id, r.d));
+    } catch (err) {
+      if (!/no such (table|column)/i.test(String(err.message || err))) throw err;
+    }
+  }
+  return mapa;
+}
+
 function proximaEtapaPendente(pipeline) {
   if (!pipeline.etapa_realizada_em) return 'realizada';
   if (!pipeline.etapa_prescrever_treino_em) return 'prescrever_treino';
@@ -116,10 +142,11 @@ async function listarPendenciasAjusteCarga() {
 // recentes primeiro.
 router.get('/', async (req, res, next) => {
   try {
-    const [servicos, pipelinesRecentes, ajustesCarga] = await Promise.all([
+    const [servicos, pipelinesRecentes, ajustesCarga, ultimaAvaliacao] = await Promise.all([
       listarPendenciasServicosVencidos(),
       listarPipelinesMaisRecentes(),
       listarPendenciasAjusteCarga(),
+      ultimaAvaliacaoPorAluno(),
     ]);
 
     const pendenciasAjusteCarga = ajustesCarga.map((t) => ({
@@ -144,6 +171,9 @@ router.get('/', async (req, res, next) => {
 
     const pendenciasAvaliacao = [];
     for (const p of pipelinesRecentes) {
+      // Já existe avaliação mais nova (em qualquer fonte): esta renovação/etapa está resolvida.
+      const maisNova = ultimaAvaliacao.get(p.aluno_id);
+      if (maisNova && maisNova > String(p.data_avaliacao).slice(0, 10)) continue;
       const diasDesdeAvaliacao = Math.floor((Date.now() - new Date(`${p.data_avaliacao}T12:00:00Z`).getTime()) / 86400000);
       if (diasDesdeAvaliacao > CADENCIA_AVALIACAO_DIAS) {
         pendenciasAvaliacao.push({

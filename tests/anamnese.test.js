@@ -31,7 +31,7 @@ const anamnesePortalRoutes = require('../src/routes/anamnesePortal.routes');
 let servidor;
 let base;
 const admin = () => assinarToken({ id: 'u1', papel: 'admin' });
-const CRED = { ana: ['11111111111', '1111'], bia: ['22222222222', '2222'], cris: ['33333333333', '3333'] };
+const CRED = { ana: ['11111111111', '1111'], bia: ['22222222222', '2222'], cris: ['33333333333', '3333'], davi: ['44444444444', '4444'], eva: ['55555555555', '5555'], flavia: ['66666666666', '6666'] };
 
 async function chamar(metodo, url, corpo, token) {
   const r = await fetch(base + url, { method: metodo, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
@@ -43,13 +43,14 @@ const portal = (quem, metodo, rota, corpo) => {
 };
 
 const BASICAS = {
+  sexo: { v: 'F' },
   doenca: { r: 'nao' }, medicacao: { r: 'nao' }, lesao: { r: 'sim', t: 'joelho direito' }, cirurgia: { r: 'nao' }, sintomas_esforco: { r: 'nao' },
 };
 const SEM_ENDO = { ...BASICAS, endometriose: { r: 'nao' }, objetivo: { t: 'Emagrecer' } };
 const COM_ENDO = { ...BASICAS, endometriose: { r: 'sim' }, endo_dor_pior: { n: 8 }, endo_local: { t: 'pélvica, no ciclo' }, endo_medicacao: { r: 'sim', t: 'anticoncepcional' } };
 
 before(async () => {
-  for (const [id, nome, cpf, senha] of [['ana', 'Ana', ...CRED.ana], ['bia', 'Bia', ...CRED.bia], ['cris', 'Cris', ...CRED.cris]]) {
+  for (const [id, nome, cpf, senha] of [['ana', 'Ana', ...CRED.ana], ['bia', 'Bia', ...CRED.bia], ['cris', 'Cris', ...CRED.cris], ['davi', 'Davi', ...CRED.davi], ['eva', 'Eva', ...CRED.eva], ['flavia', 'Flávia', ...CRED.flavia]]) {
     await db.execute({ sql: 'INSERT INTO alunos (id, nome, cpf, biometria_id, portal_senha_revelada) VALUES (?, ?, ?, ?, 1)', args: [id, nome, cpf, senha] });
   }
   const app = express();
@@ -155,4 +156,75 @@ test('orientação pela dor: limites 3/4 e 6/7', () => {
   assert.strictEqual(anamnese.orientacaoPorDor(4).faixa, 'amarela');
   assert.strictEqual(anamnese.orientacaoPorDor(6).faixa, 'amarela');
   assert.strictEqual(anamnese.orientacaoPorDor(7).faixa, 'vermelha');
+});
+
+// ---------- sexo: perguntas de endometriose só para o sexo feminino ----------
+test('sexo masculino: não vê as perguntas de endometriose e a resposta é ignorada', async () => {
+  await anamnese.marcarSolicitada('davi');
+  const ant = (await portal('davi', 'GET', 'anamnese')).json;
+  assert.strictEqual(ant.sexo_conhecido, null); // sem avaliação: o formulário pergunta o sexo
+  assert.ok(ant.perguntas.some((p) => p.id === 'sexo'));
+  const r = await portal('davi', 'PUT', 'anamnese', { respostas: { ...BASICAS, sexo: { v: 'M' }, endometriose: { r: 'sim' }, endo_dor_pior: { n: 9 } } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.json.endometriose, false);
+  assert.strictEqual((await portal('davi', 'GET', 'ciclo')).json.disponivel, false);
+  const painel = (await chamar('GET', '/api/anamnese-portal/davi', null, admin())).json;
+  assert.ok(!painel.itens.some((i) => i.secao === 'Endometriose'));
+  assert.strictEqual((await chamar('GET', '/api/periodizacao/aluno/davi', null, admin())).json.permite_ciclo, false);
+});
+
+test('sem informar o sexo (e sem avaliação) a anamnese não é aceita', async () => {
+  await anamnese.marcarSolicitada('eva');
+  const { sexo, ...semSexo } = BASICAS; // eslint-disable-line no-unused-vars
+  assert.strictEqual((await portal('eva', 'PUT', 'anamnese', { respostas: { ...semSexo, endometriose: { r: 'nao' } } })).status, 400);
+});
+
+test('o sexo vem das avaliações do AvaliaPro: não pergunta e libera o ciclo para o sexo feminino', async () => {
+  await db.execute('CREATE TABLE IF NOT EXISTS avaliandos (id TEXT PRIMARY KEY, origem TEXT, externo_id TEXT)');
+  await db.execute('CREATE TABLE IF NOT EXISTS avaliacoes (id TEXT PRIMARY KEY, avaliando_id TEXT, data TEXT, created_at TEXT, fields_json TEXT)');
+  await db.execute({ sql: "INSERT INTO avaliandos (id, origem, externo_id) VALUES ('av-flavia', 'academia', 'flavia')" });
+  await db.execute({ sql: "INSERT INTO avaliacoes (id, avaliando_id, data, created_at, fields_json) VALUES ('x1', 'av-flavia', '2026-09-15', '2026-09-15', ?)", args: [JSON.stringify({ sexo: 'Feminino', peso: 60 })] });
+  const a = (await portal('flavia', 'GET', 'anamnese')).json;
+  assert.strictEqual(a.pendente, true); // tem avaliação no AvaliaPro e nunca respondeu
+  assert.strictEqual(a.sexo_conhecido, 'F');
+  const { sexo, ...semSexo } = BASICAS; // eslint-disable-line no-unused-vars
+  const r = await portal('flavia', 'PUT', 'anamnese', { respostas: { ...semSexo, endometriose: { r: 'sim' } } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.json.endometriose, true);
+  assert.strictEqual((await portal('flavia', 'GET', 'ciclo')).json.disponivel, true);
+});
+
+test('normalizarSexo entende os formatos das avaliações', () => {
+  for (const v of ['F', 'f', 'Feminino', 'feminino', 'female']) assert.strictEqual(anamnese.normalizarSexo(v), 'F');
+  for (const v of ['M', 'Masculino', 'male']) assert.strictEqual(anamnese.normalizarSexo(v), 'M');
+  assert.strictEqual(anamnese.normalizarSexo(''), null);
+  assert.strictEqual(anamnese.normalizarSexo(null), null);
+});
+
+// ---------- alcançar quem já é aluno ----------
+test('lista de pendentes: ativo, com avaliação e sem resposta; inclui o modelo de mensagem', async () => {
+  await db.execute({ sql: "INSERT INTO alunos (id, nome, cpf, biometria_id, status) VALUES ('gil', 'Gil', '77777777777', '7777', 'ativo')" });
+  await db.execute({ sql: "INSERT INTO alunos (id, nome, cpf, biometria_id, status) VALUES ('hugo', 'Hugo inativo', '88888888888', '8888', 'inativo')" });
+  await db.execute({ sql: "INSERT INTO avaliandos (id, origem, externo_id) VALUES ('av-gil', 'academia', 'gil')" });
+  await db.execute({ sql: "INSERT INTO avaliandos (id, origem, externo_id) VALUES ('av-hugo', 'academia', 'hugo')" });
+  await db.execute({ sql: "INSERT INTO avaliacoes (id, avaliando_id, data, created_at, fields_json) VALUES ('x2', 'av-gil', '2026-08-01', '2026-08-01', '{}')" });
+  await db.execute({ sql: "INSERT INTO avaliacoes (id, avaliando_id, data, created_at, fields_json) VALUES ('x3', 'av-hugo', '2026-08-01', '2026-08-01', '{}')" });
+  const r = (await chamar('GET', '/api/anamnese-portal/pendentes', null, admin())).json;
+  const ids = r.alunos.map((a) => a.id);
+  assert.ok(ids.includes('gil'));
+  assert.ok(!ids.includes('hugo'), 'aluno inativo não entra');
+  assert.ok(!ids.includes('ana'), 'quem já respondeu não entra');
+  assert.ok(!ids.includes('flavia'), 'quem acabou de responder não entra');
+  assert.strictEqual(r.total, r.alunos.length);
+  assert.ok(r.template_id);
+  const tmpl = (await db.execute({ sql: 'SELECT nome, link_tipo FROM mensagens_templates WHERE id = ?', args: [r.template_id] })).rows[0];
+  assert.deepStrictEqual([tmpl.nome, tmpl.link_tipo], ['Anamnese pelo Portal do Aluno', 'portal']);
+  assert.strictEqual((await chamar('GET', '/api/anamnese-portal/pendentes')).status, 401);
+});
+
+test('avisar por notificação: quem não tem notificação ativada é contado à parte e nada quebra', async () => {
+  const r = (await chamar('POST', '/api/anamnese-portal/avisar', {}, admin())).json;
+  assert.strictEqual(r.enviados, 0);
+  assert.ok(r.sem_push >= 1);
+  assert.strictEqual(r.total, r.enviados + r.sem_push + r.ja_avisados);
 });

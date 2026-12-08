@@ -4170,6 +4170,7 @@ const ROTULO_PROXIMA_ETAPA = {
 };
 
 async function carregarPendencias() {
+  carregarAnamnesePendentes();
   try {
     const { pendencias } = await api('/api/pendencias');
     const badge = document.getElementById('pendencias-badge');
@@ -4262,6 +4263,59 @@ async function carregarPendencias() {
     });
   } catch (err) { mostrarToast(err.message, true); }
 }
+
+// ---------------- Anamnese pendente: alcançar quem já é aluno (2026-12-08) ----------------
+// Alunos ativos com avaliação que ainda não responderam a anamnese do portal. Eles já veem o cartão no próximo acesso;
+// aqui a recepção pode avisar na hora, por notificação no celular ou por WhatsApp/e-mail (modelo pronto).
+let anamnesePendentes = { total: 0, com_push: 0, template_id: null, alunos: [] };
+
+async function carregarAnamnesePendentes() {
+  const card = document.getElementById('anamnese-pendentes-card');
+  try {
+    anamnesePendentes = await api('/api/anamnese-portal/pendentes');
+  } catch (err) { card.classList.add('oculto'); return; }
+  if (!anamnesePendentes.total) { card.classList.add('oculto'); return; }
+  const { total, com_push: comPush } = anamnesePendentes;
+  document.getElementById('anamnese-pendentes-resumo').textContent =
+    `${total} aluno(s) com avaliação ainda não responderam a anamnese. ${comPush} têm a notificação do celular ativada; os outros recebem pelo WhatsApp/e-mail ou quando abrirem o portal.`;
+  document.getElementById('btn-anamnese-avisar-push').disabled = comPush === 0;
+  card.classList.remove('oculto');
+  const lista = document.getElementById('anamnese-pendentes-lista');
+  lista.innerHTML = anamnesePendentes.alunos.map((a) => {
+    const aviso = a.lembrete_em ? ` · avisado ${a.lembrete_qtd}x (último: ${parseDataHoraServidor(a.lembrete_em).toLocaleDateString('pt-BR')})` : '';
+    return `<div style="padding:3px 0;border-bottom:1px solid #f2f4f7">${escapeHtml(a.nome)} <span style="color:#98a2b3">${a.tem_push ? '🔔' : '—'}${aviso}</span></div>`;
+  }).join('');
+}
+
+document.getElementById('btn-anamnese-ver-lista').addEventListener('click', () => {
+  document.getElementById('anamnese-pendentes-lista').classList.toggle('oculto');
+});
+
+document.getElementById('btn-anamnese-avisar-push').addEventListener('click', async () => {
+  const { com_push: comPush } = anamnesePendentes;
+  if (!confirmar(`Enviar a notificação "Anamnese rápida" para os alunos pendentes com notificação ativada (${comPush})? Quem já foi avisado nos últimos 3 dias não recebe de novo.`)) return;
+  const btn = document.getElementById('btn-anamnese-avisar-push');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/anamnese-portal/avisar', { method: 'POST', body: JSON.stringify({}) });
+    mostrarToast(`${r.enviados} aluno(s) avisado(s)` + (r.ja_avisados ? ` · ${r.ja_avisados} já avisados há pouco` : '') + (r.sem_push ? ` · ${r.sem_push} sem notificação (use WhatsApp)` : '') + '.');
+  } catch (err) { mostrarToast(err.message, true); }
+  carregarAnamnesePendentes();
+});
+
+document.getElementById('btn-anamnese-avisar-zap').addEventListener('click', async () => {
+  if (!anamnesePendentes.alunos.length) return;
+  anamnesePendentes.alunos.forEach((a) => recupEstado.diasCache.set(a.id, { aluno_id: a.id, nome: a.nome }));
+  try { await carregarRecupTemplates(); } catch (e) { /* o modal ainda abre; escolhe o modelo à mão */ }
+  abrirModalRecupEnviar(anamnesePendentes.alunos.map((a) => a.id), 'anamnese');
+  if (anamnesePendentes.template_id) {
+    const sel = document.getElementById('recup-enviar-template');
+    if ([...sel.options].some((o) => o.value === anamnesePendentes.template_id)) {
+      sel.value = anamnesePendentes.template_id;
+      sel.dispatchEvent(new Event('change'));
+    }
+  }
+});
 
 // ---------------- Periodização do treino (fases + progressão de carga) — 2026-12-07 ----------------
 // Programa por aluno com fases (pelo calendário ou manual); cada exercício pode ter séries/carga/intervalo/observação

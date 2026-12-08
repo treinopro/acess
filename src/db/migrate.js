@@ -635,6 +635,7 @@ async function migrate() {
   }
 
   await require('../services/anamnese.service').garantirTabelas(); // periodização do treino (fases + progressão) e anamnese do aluno
+  await require('../services/anamnese.service').garantirTemplateAnamnese(); // modelo de mensagem "Anamnese pelo Portal do Aluno"
   const templatesSeedCriados = await seedMensagensTemplates();
   const bibliotecaSeedCriados = await seedBibliotecaExercicios();
   const acessosCorrigidos = await corrigirFormatoDatasAcessosAntigos();

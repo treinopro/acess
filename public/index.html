@@ -895,6 +895,16 @@
           Tudo que precisa da sua atenção: serviços vencidos e avaliações físicas (renovação vencida, ou etapa do
           passo a passo ainda não concluída). Nunca bloqueia o acesso do aluno — é só um lembrete interno.
         </p>
+        <div id="anamnese-pendentes-card" class="form-painel oculto" style="margin-bottom:14px">
+          <strong>📋 Anamnese pendente</strong>
+          <p id="anamnese-pendentes-resumo" style="font-size:13px;color:#667085;margin:4px 0 8px"></p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-primario" id="btn-anamnese-avisar-push">🔔 Avisar pelo celular</button>
+            <button type="button" class="btn-secundario" id="btn-anamnese-avisar-zap">💬 Enviar por WhatsApp / e-mail</button>
+            <button type="button" class="btn-secundario" id="btn-anamnese-ver-lista">Ver lista</button>
+          </div>
+          <div id="anamnese-pendentes-lista" class="oculto" style="max-height:260px;overflow:auto;margin-top:8px;font-size:13px"></div>
+        </div>
         <div id="pendencias-vazio" class="oculto" style="color:#667085;font-size:14px">Nenhuma pendência agora. Tudo em dia! ✅</div>
         <div id="lista-pendencias"></div>
       </section>

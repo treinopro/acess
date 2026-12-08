@@ -775,6 +775,9 @@ async function carregarAnamneseHub() {
 }
 
 function anamneseVisivel(p) {
+  const sexo = anamneseHub.sexo_conhecido || (anamneseEstado.sexo && anamneseEstado.sexo.v) || null;
+  if (p.id === 'sexo') return !anamneseHub.sexo_conhecido; // já sabemos pelas avaliações: não pergunta
+  if (p.secao === 'Endometriose' && sexo !== 'F') return false; // perguntas de endometriose só para o sexo feminino
   return !p.depende || (anamneseEstado[p.depende] && anamneseEstado[p.depende].r === 'sim');
 }
 
@@ -788,6 +791,9 @@ function renderizarCamposAnamnese() {
     let campo = '';
     if (p.tipo === 'texto') {
       campo = '<textarea class="campo" data-an-texto="' + p.id + '" rows="2" style="text-align:left;margin-bottom:0">' + escapeHtml(est.t || '') + '</textarea>';
+    } else if (p.tipo === 'opcao') {
+      campo = '<div style="display:flex;gap:8px;flex-wrap:wrap">' + p.opcoes.map((o) =>
+        '<button type="button" class="tag" data-an-op="' + p.id + '" data-v="' + o.v + '" style="border:none;cursor:pointer;margin:0;padding:10px 22px;font-size:16px' + (est.v === o.v ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + escapeHtml(o.l) + '</button>').join('') + '</div>';
     } else if (p.tipo === 'escala') {
       campo = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + Array.from({ length: 11 }, (_, n) =>
         '<button type="button" class="tag" data-an-escala="' + p.id + '" data-n="' + n + '" style="border:none;cursor:pointer;margin:0;padding:10px 13px;font-size:16px' + (est.n === n ? ';background:#10b981;color:#052e22;font-weight:700' : '') + '">' + n + '</button>').join('') + '</div>';
@@ -805,6 +811,10 @@ function renderizarCamposAnamnese() {
   box.querySelectorAll('[data-an-sn]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.anSn;
     anamneseEstado[id] = { ...(anamneseEstado[id] || {}), r: b.dataset.r };
+    renderizarCamposAnamnese();
+  }));
+  box.querySelectorAll('[data-an-op]').forEach((b) => b.addEventListener('click', () => {
+    anamneseEstado[b.dataset.anOp] = { v: b.dataset.v };
     renderizarCamposAnamnese();
   }));
   box.querySelectorAll('[data-an-escala]').forEach((b) => b.addEventListener('click', () => {
@@ -833,8 +843,8 @@ document.getElementById('btn-anamnese-depois').addEventListener('click', () => {
 document.getElementById('painel-hub-anamnese').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const erro = document.getElementById('anamnese-erro');
-  const faltando = anamneseHub.perguntas.filter((p) => p.obrigatoria && anamneseVisivel(p) && !(anamneseEstado[p.id] && anamneseEstado[p.id].r));
-  if (faltando.length) { erro.textContent = 'Responda Sim ou Não em todas as perguntas marcadas com *.'; return; }
+  const faltando = anamneseHub.perguntas.filter((p) => p.obrigatoria && anamneseVisivel(p) && !(anamneseEstado[p.id] && (anamneseEstado[p.id].r || anamneseEstado[p.id].v)));
+  if (faltando.length) { erro.textContent = 'Responda todas as perguntas marcadas com *.'; return; }
   const btn = document.getElementById('btn-salvar-anamnese');
   btn.disabled = true;
   erro.textContent = '';

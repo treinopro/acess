@@ -1375,7 +1375,8 @@ router.get('/anamnese', limitadorSenhaPortal, async (req, res, next) => {
       pendente: e.pendente,
       respondida: e.respondida,
       respostas: e.respostas,
-      perguntas: anamnese.PERGUNTAS.map((p) => ({ id: p.id, secao: p.secao, tipo: p.tipo, rotulo: p.rotulo, ajuda: p.ajuda || null, detalhe: p.detalhe || null, obrigatoria: Boolean(p.obrigatoria), depende: p.depende || null })),
+      sexo_conhecido: e.sexo_conhecido, // 'F' | 'M' | null — vindo das avaliações; null = a anamnese pergunta
+      perguntas: anamnese.PERGUNTAS.map((p) => ({ id: p.id, secao: p.secao, tipo: p.tipo, rotulo: p.rotulo, ajuda: p.ajuda || null, detalhe: p.detalhe || null, opcoes: p.opcoes || null, obrigatoria: Boolean(p.obrigatoria), depende: p.depende || null })),
     });
   } catch (err) { next(err); }
 });

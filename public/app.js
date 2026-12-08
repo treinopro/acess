@@ -4350,7 +4350,7 @@ function renderizarPeriodizacaoCard() {
   if (!programa || !atual) {
     resumo.textContent = permiteCiclo
       ? 'Sem periodização ativa. Esta aluna informou endometriose: use o modelo de ciclo ou monte o seu.'
-      : 'Sem periodização: o treino é sempre o mesmo. Configure fases e progressão de carga.';
+      : `Sem periodização: o treino é sempre o mesmo. Configure fases e progressão de carga.${periodizacaoAtual.motivo_sem_ciclo ? ` Modelo de ciclo indisponível: ${periodizacaoAtual.motivo_sem_ciclo}` : ''}`;
     forcar.classList.add('oculto');
     return;
   }

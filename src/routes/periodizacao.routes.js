@@ -39,7 +39,16 @@ async function resumoDoAluno(alunoId) {
   const { programa, fases } = await periodizacao.obterProgramaAtivo(alunoId);
   // permite_ciclo: só quem respondeu "sim" para endometriose na anamnese pode usar o modelo de ciclo.
   const permiteCiclo = await anamnese.temEndometriose(alunoId);
-  if (!programa) return { programa: null, fases: [], atual: null, permite_ciclo: permiteCiclo };
+  let motivoSemCiclo = null;
+  if (!permiteCiclo) {
+    try {
+      const e = await anamnese.estado(alunoId);
+      if (!e.respondida) motivoSemCiclo = 'A anamnese do portal ainda não foi respondida (a anamnese antiga do cadastro não vale para isso).';
+      else if (e.sexo_conhecido === 'M' || (e.respostas.sexo && e.respostas.sexo.v === 'M')) motivoSemCiclo = 'A anamnese foi respondida, mas o sexo registrado não é feminino.';
+      else motivoSemCiclo = 'A anamnese foi respondida, mas sem endometriose ("Não") — ou foi respondida antes dessa pergunta existir; peça para a aluna atualizar no portal.';
+    } catch (err) { motivoSemCiclo = null; }
+  }
+  if (!programa) return { programa: null, fases: [], atual: null, permite_ciclo: permiteCiclo, motivo_sem_ciclo: motivoSemCiclo };
   const ctx = await periodizacao.contextoDoAluno(alunoId);
   return {
     programa: {
@@ -49,6 +58,7 @@ async function resumoDoAluno(alunoId) {
     fases: fases.map((f) => ({ id: f.id, nome: f.nome, duracao_dias: f.duracao_dias, rpe_alvo: f.rpe_alvo, observacao: f.observacao })),
     atual: ctx.resumo,
     permite_ciclo: permiteCiclo,
+    motivo_sem_ciclo: motivoSemCiclo,
   };
 }
 

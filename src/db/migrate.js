@@ -11,6 +11,7 @@ const ALTERACOES_INCREMENTAIS = [
   // Mesmo exercício em mais de um grupo muscular: grupo principal em grupo_muscular, extras aqui (separados por vírgula).
   "ALTER TABLE exercicio_biblioteca ADD COLUMN outros_grupos TEXT",
   "ALTER TABLE alunos ADD COLUMN biometria_id TEXT",
+  "ALTER TABLE alunos ADD COLUMN google_sub TEXT",
   "ALTER TABLE cobrancas ADD COLUMN descricao TEXT",
   "ALTER TABLE alunos ADD COLUMN codigo_acesso TEXT",
   "ALTER TABLE alunos ADD COLUMN face_descriptor TEXT",

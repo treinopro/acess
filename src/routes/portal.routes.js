@@ -1451,6 +1451,71 @@ router.post('/assinatura', limitadorSenhaPortal, async (req, res, next) => {
   }
 });
 
+// ===== Login com Google (2026-12-09) =====
+// O portal não tem sessão: a "chave" é CPF + senha (alunos.biometria_id). O Google entra como um jeito de o aluno
+// provar quem é sem digitar a senha: depois de validar o ID token, devolvemos o CPF (e a senha, se ela já foi
+// revelada ao aluno) e o front segue o caminho normal de login. Se a senha ainda não foi revelada, devolvemos só o
+// CPF — o 1º acesso normal (GET /aluno) mostra a senha uma única vez, como sempre.
+const { verificarIdTokenGoogle } = require('../utils/googleAuth');
+const googleClientId = () => (process.env.GOOGLE_CLIENT_ID || '').trim();
+
+let colunaGoogleOk = false;
+async function garantirColunaGoogle() {
+  if (colunaGoogleOk) return;
+  try { await db.execute('ALTER TABLE alunos ADD COLUMN google_sub TEXT'); }
+  catch (e) { if (!/duplicate column/i.test(e.message || '')) throw e; }
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_google_sub ON alunos(google_sub) WHERE google_sub IS NOT NULL');
+  colunaGoogleOk = true;
+}
+
+router.get('/google-config', (req, res) => {
+  const clientId = googleClientId();
+  res.json({ ativo: Boolean(clientId), clientId: clientId || null });
+});
+
+const limitadorGoogle = criarLimitador({ janelaMs: 15 * 60 * 1000, maximo: 20, mensagem: 'Muitas tentativas. Aguarde alguns minutos.' });
+
+router.post('/google', limitadorGoogle, async (req, res, next) => {
+  try {
+    const { credential } = z.object({ credential: z.string().min(20) }).parse(req.body);
+    const g = await verificarIdTokenGoogle(credential, { clientId: googleClientId() });
+    await garantirColunaGoogle();
+
+    let aluno = (await db.execute({ sql: 'SELECT * FROM alunos WHERE google_sub = ?', args: [g.sub] })).rows[0];
+    if (!aluno) {
+      const porEmail = await db.execute({ sql: "SELECT * FROM alunos WHERE lower(trim(email)) = ? AND google_sub IS NULL LIMIT 2", args: [g.email] });
+      if (porEmail.rows.length === 1) {
+        aluno = porEmail.rows[0];
+        await db.execute({ sql: 'UPDATE alunos SET google_sub = ? WHERE id = ? AND google_sub IS NULL', args: [g.sub, aluno.id] });
+      }
+    }
+    if (!aluno) {
+      return res.status(404).json({
+        erro: 'Não encontramos um cadastro com este e-mail Google. Entre com CPF e senha e, no menu, use "Conectar minha conta Google".',
+        code: 'sem_conta',
+      });
+    }
+    res.json({ cpf: aluno.cpf, senha: aluno.portal_senha_revelada ? (aluno.biometria_id || null) : null });
+  } catch (err) { next(err); }
+});
+
+// Aluno já logado (CPF + senha) conecta a conta Google ao cadastro — serve quando o e-mail do Google é diferente
+// do e-mail cadastrado na academia.
+router.post('/google/vincular', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const { credential } = z.object({ credential: z.string().min(20) }).parse(req.body);
+    const { cpf, senha } = credenciaisPortal(req, res);
+    const auth = await autenticarAlunoPortal(cpf || '', String(senha || '').trim());
+    if (auth.erro) return res.status(auth.status).json({ erro: auth.erro });
+    const g = await verificarIdTokenGoogle(credential, { clientId: googleClientId() });
+    await garantirColunaGoogle();
+    const uso = await db.execute({ sql: 'SELECT id FROM alunos WHERE google_sub = ? AND id <> ?', args: [g.sub, auth.aluno.id] });
+    if (uso.rows.length) return res.status(409).json({ erro: 'Esta conta Google já está conectada a outro aluno.' });
+    await db.execute({ sql: 'UPDATE alunos SET google_sub = ? WHERE id = ?', args: [g.sub, auth.aluno.id] });
+    res.json({ ok: true, email: g.email });
+  } catch (err) { next(err); }
+});
+
 // Usado também pelo job de reconciliação de Pix (ver src/jobs/reconciliarPagamentosPix.js).
 router.confirmarPagamentoEAtivarMatricula = confirmarPagamentoEAtivarMatricula;
 

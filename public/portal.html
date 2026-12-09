@@ -423,6 +423,10 @@ if ('serviceWorker' in navigator) {
       <input class="campo oculto" id="input-senha-hub" type="password" placeholder="Sua senha de acesso" inputmode="numeric" />
       <div class="erro-msg" id="hub-cpf-erro"></div>
       <button class="botao-grande primario" id="btn-buscar-hub" style="margin-bottom:0">Continuar</button>
+      <div id="google-entrar-box" class="oculto" style="margin-top:16px;text-align:center">
+        <div style="color:#94a3b8;font-size:14px;margin-bottom:8px">ou</div>
+        <div id="google-entrar-btn" style="display:flex;justify-content:center"></div>
+      </div>
     </div>
 
     <!-- Revelação da senha (só aparece no 1o acesso do aluno ao portal) -->
@@ -520,6 +524,10 @@ if ('serviceWorker' in navigator) {
         <div class="erro-msg" id="bib-card-erro"></div>
       </div>
 
+      <div id="google-vincular-box" class="oculto" style="margin-top:18px;text-align:center">
+        <div id="google-vincular-btn" style="display:flex;justify-content:center"></div>
+        <div id="google-vincular-msg" style="font-size:14px;color:#94a3b8;margin-top:8px"></div>
+      </div>
       <button type="button" id="btn-hub-sair" style="background:none;border:none;color:#94a3b8;font-size:15px;text-decoration:underline;cursor:pointer;display:block;margin:20px auto 0;padding:8px">Sair desta conta</button>
     </div>
 
@@ -795,6 +803,7 @@ if ('serviceWorker' in navigator) {
 
 <script src="busca-fonetica.js"></script>
 <script src="portal.js"></script>
+<script src="portal-google.js"></script>
 <script src="instalar-app.js" data-nome="Portal Superação" data-chave="portal" data-cor="#10b981"></script>
 </body>
 </html>

@@ -165,14 +165,19 @@ async function consultarStatusPagamento(pagamentoId, { permitirLiberarAcesso = t
     itens.push({ id: cobranca.id, descricao: cobranca.descricao, valor_centavos: cobranca.valor_centavos });
     if (cobranca.status === 'pago') continue; // já quitada num poll anterior — idempotente
 
+    // 2026-12-09: a tela do aluno consulta este status várias vezes por segundo; o "já está paga?" lido acima não
+    // protege contra consultas SIMULTÂNEAS (cada uma lia 'pendente' e lançava o pagamento — 15 lançamentos de R$ 70
+    // numa conta só). Quem vence a corrida é quem consegue virar a conta para 'pago' neste UPDATE condicional;
+    // as demais veem rowsAffected = 0 e não lançam nada.
+    const reivindicou = await db.execute({
+      sql: `UPDATE cobrancas SET status = 'pago', metodo_pagamento = 'pix', pago_em = datetime('now') WHERE id = ? AND status <> 'pago'`,
+      args: [cobranca.id],
+    });
+    if (!reivindicou.rowsAffected) continue;
     await db.execute({
       sql: `INSERT INTO pagamentos_cobranca (id, cobranca_id, data, valor_centavos, tipo, conta_corrente)
             VALUES (?, ?, ?, ?, 'pix', NULL)`,
       args: [uuid(), cobranca.id, hoje, cobranca.valor_centavos],
-    });
-    await db.execute({
-      sql: `UPDATE cobrancas SET status = 'pago', metodo_pagamento = 'pix', pago_em = datetime('now') WHERE id = ?`,
-      args: [cobranca.id],
     });
     quitouAgora = true;
   }

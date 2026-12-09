@@ -67,6 +67,7 @@
         <button class="nav-btn" data-secao="pagamento-rapido">Pagamento Rápido</button>
         <button class="nav-btn" data-secao="relatorios">Relatórios</button>
         <button class="nav-btn" data-secao="biblioteca">Biblioteca de Exercícios</button>
+        <button class="nav-btn" id="nav-acesso-portal" data-secao="acesso-portal">Acesso ao Portal</button>
         <button class="nav-btn oculto" id="nav-recuperacao" data-secao="recuperacao">Recuperação de Clientes <span class="badge inadimplente oculto" id="recup-notif-badge">0</span></button>
         <button class="nav-btn oculto" id="nav-usuarios" data-secao="usuarios">Usuários</button>
         <button class="nav-btn oculto" id="nav-config" data-secao="config">Configurações</button>
@@ -1946,6 +1947,33 @@
             <tbody id="recup-agendadas-lista"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- ACESSO AO PORTAL DO ALUNO -->
+      <section id="secao-acesso-portal" class="secao oculto">
+        <div class="secao-topo"><h2>Acesso dos alunos ao portal</h2></div>
+        <p style="margin:0 0 10px;color:#667085;font-size:13px">
+          Veja quem já entrou no portal, quem conectou a conta Google e ajude quem esqueceu a senha. Consultar a senha
+          fica registrado no histórico do aluno (quem e quando).
+        </p>
+        <div class="form-acoes" style="align-items:flex-end">
+          <div style="flex:1;min-width:200px"><label>Buscar (nome, CPF ou e-mail)</label><input id="acesso-portal-busca" /></div>
+          <div>
+            <label>Mostrar</label>
+            <select id="acesso-portal-filtro">
+              <option value="">Todos</option>
+              <option value="google">Com Google conectado</option>
+              <option value="sem_google">Só CPF e senha</option>
+              <option value="nunca">Nunca acessaram</option>
+            </select>
+          </div>
+          <button type="button" class="btn-primario" id="btn-acesso-portal-buscar">Buscar</button>
+        </div>
+        <p id="acesso-portal-resumo" style="font-size:12.5px;color:#667085"></p>
+        <table class="tabela">
+          <thead><tr><th>Aluno</th><th>E-mail</th><th>Portal</th><th>Google</th><th>Ações</th></tr></thead>
+          <tbody id="lista-acesso-portal"></tbody>
+        </table>
       </section>
 
       <!-- USUÁRIOS -->

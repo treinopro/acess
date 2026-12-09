@@ -10,6 +10,7 @@ require('dotenv').config();
 const { errorHandler } = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth.routes');
 const alunosRoutes = require('./routes/alunos.routes');
+const acessoPortalRoutes = require('./routes/acessoPortal.routes');
 const planosRoutes = require('./routes/planos.routes');
 const { router: produtosServicosRoutes } = require('./routes/produtosServicos.routes');
 const pendenciasRoutes = require('./routes/pendencias.routes');
@@ -236,6 +237,7 @@ app.use(chamarInstrutorRoutes);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/alunos', alunosRoutes);
+app.use('/api/acesso-portal', acessoPortalRoutes);
 app.use('/api/planos', planosRoutes);
 app.use('/api/produtos-servicos', produtosServicosRoutes);
 app.use('/api/pendencias', pendenciasRoutes);

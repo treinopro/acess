@@ -240,6 +240,7 @@ function mostrarApp() {
   document.getElementById('tela-app').classList.remove('oculto');
   document.getElementById('usuario-nome').textContent = estado.usuario?.nome || '';
   document.getElementById('nav-usuarios').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
+  document.getElementById('nav-acesso-portal').classList.toggle('oculto', !['admin', 'recepcao'].includes(estado.usuario?.papel));
   document.getElementById('nav-config').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
   document.getElementById('nav-catraca').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
   document.getElementById('nav-recuperacao').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
@@ -450,6 +451,7 @@ function carregarSecao(nome) {
   if (nome === 'contas-pagar') carregarSecaoContasPagar();
   if (nome === 'pagamento-rapido') iniciarPagamentoRapido();
   if (nome === 'usuarios') carregarUsuarios();
+  if (nome === 'acesso-portal') carregarAcessoPortal();
   if (nome === 'config') {
     carregarAparelhosTotem(); carregarConfiguracoesForm(); carregarConfigCooldown(); carregarConfigChamarProfessor(); carregarConfigDemoVideos();
     carregarConfigBiometriaCatraca(); carregarConfigBackup(); carregarConfigOfertaAssinatura(); carregarPlanosCadastroRecorrencia(); carregarCombosRecorrencia(); carregarPendenciasSincronizacao();
@@ -5799,6 +5801,58 @@ document.getElementById('form-cobranca').addEventListener('submit', async (ev) =
     mostrarToast(err.message, true);
   }
 });
+
+// ---------------- ACESSO DOS ALUNOS AO PORTAL (admin e recepção) ----------------
+
+async function carregarAcessoPortal() {
+  const tbody = document.getElementById('lista-acesso-portal');
+  const q = new URLSearchParams();
+  const busca = document.getElementById('acesso-portal-busca').value.trim();
+  const filtro = document.getElementById('acesso-portal-filtro').value;
+  if (busca) q.set('busca', busca);
+  if (filtro) q.set('filtro', filtro);
+  try {
+    const lista = await api(`/api/acesso-portal?${q.toString()}`);
+    tbody.innerHTML = lista.length ? '' : '<tr><td colspan="5">Nenhum aluno encontrado.</td></tr>';
+    document.getElementById('acesso-portal-resumo').textContent = lista.length >= 300 ? 'Mostrando os 300 primeiros — use a busca para refinar.' : `${lista.length} aluno(s).`;
+    lista.forEach((a) => {
+      const tr = el(`
+        <tr>
+          <td>${escapeHtml(a.nome)}<div style="font-size:12px;color:#667085">${escapeHtml(a.cpf || '')}</div></td>
+          <td>${escapeHtml(a.email) || '<span style="color:#b42318">sem e-mail</span>'}</td>
+          <td><span class="badge ${a.ja_acessou ? 'ativo' : 'inadimplente'}">${a.ja_acessou ? 'já acessou' : 'nunca acessou'}</span></td>
+          <td>${a.google ? '<span class="badge ativo">conectado</span>' : '—'}</td>
+          <td>
+            <button class="btn-linha" data-acao="senha">Ver senha</button>
+            ${a.ja_acessou ? '<button class="btn-linha" data-acao="refazer">Refazer 1º acesso</button>' : ''}
+            ${a.google ? '<button class="btn-linha perigo" data-acao="desconectar">Desconectar Google</button>' : ''}
+            <button class="btn-linha" data-acao="perfil">Abrir cadastro</button>
+          </td>
+        </tr>`);
+      tr.querySelector('[data-acao="senha"]').addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/acesso-portal/${a.id}/senha`, { method: 'POST' });
+          window.alert(`Senha do portal de ${a.nome}:\n\n${r.senha}\n\nO aluno entra com o CPF e esta senha.`);
+        } catch (err) { mostrarToast(err.message, true); }
+      });
+      const refazer = tr.querySelector('[data-acao="refazer"]');
+      if (refazer) refazer.addEventListener('click', async () => {
+        if (!window.confirm(`Na próxima entrada de ${a.nome}, a senha será mostrada de novo na tela. Continuar?`)) return;
+        try { await api(`/api/acesso-portal/${a.id}/refazer-primeiro-acesso`, { method: 'POST' }); mostrarToast('Pronto.'); carregarAcessoPortal(); } catch (err) { mostrarToast(err.message, true); }
+      });
+      const desconectar = tr.querySelector('[data-acao="desconectar"]');
+      if (desconectar) desconectar.addEventListener('click', async () => {
+        if (!window.confirm(`Desconectar a conta Google de ${a.nome}? Ele(a) poderá conectar outra no portal.`)) return;
+        try { await api(`/api/acesso-portal/${a.id}/google`, { method: 'DELETE' }); mostrarToast('Google desconectado.'); carregarAcessoPortal(); } catch (err) { mostrarToast(err.message, true); }
+      });
+      tr.querySelector('[data-acao="perfil"]').addEventListener('click', () => abrirPerfilAluno(a.id));
+      tbody.appendChild(tr);
+    });
+  } catch (err) { mostrarToast(err.message, true); }
+}
+document.getElementById('btn-acesso-portal-buscar').addEventListener('click', carregarAcessoPortal);
+document.getElementById('acesso-portal-busca').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); carregarAcessoPortal(); } });
+document.getElementById('acesso-portal-filtro').addEventListener('change', carregarAcessoPortal);
 
 // ---------------- USUÁRIOS ----------------
 

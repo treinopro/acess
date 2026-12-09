@@ -26,11 +26,11 @@ test('recepção vê senha (com histórico), desconecta Google; professor é bar
   try {
     assert.equal((await chamar(s, 'professor', 'GET', '')).status, 403);
     const lista = await (await chamar(s, 'recepcao', 'GET', '?filtro=nunca')).json();
-    assert.deepEqual(lista.map((a) => a.nome), ['Beto']);
+    assert.deepEqual(lista.itens.map((a) => a.nome), ['Beto']);
     const senha = await (await chamar(s, 'recepcao', 'POST', '/a1/senha')).json();
     assert.equal(senha.senha, '0042');
     await db.execute("UPDATE alunos SET google_sub = 'g1' WHERE id = 'a1'");
-    assert.equal((await (await chamar(s, 'admin', 'GET', '?filtro=google')).json()).length, 1);
+    assert.equal((await (await chamar(s, 'admin', 'GET', '?filtro=google')).json()).itens.length, 1);
     await chamar(s, 'recepcao', 'DELETE', '/a1/google');
     const det = await (await chamar(s, 'recepcao', 'GET', '/a1')).json();
     assert.equal(det.google, false);

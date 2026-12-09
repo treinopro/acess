@@ -14,6 +14,7 @@ router.use(autenticar, (req, res, next) => {
   next();
 });
 
+const TAMANHO_PAGINA = 100;
 let ok = false;
 async function garantirEstrutura() {
   if (ok) return;
@@ -41,19 +42,21 @@ function resumo(a) {
 router.get('/', async (req, res, next) => {
   try {
     await garantirEstrutura();
-    const { busca, filtro, inativos } = z.object({ busca: z.string().trim().optional(), filtro: z.enum(['google', 'sem_google', 'nunca']).optional(), inativos: z.string().optional() }).parse(req.query);
+    const { busca, filtro, inativos, inicio } = z.object({ busca: z.string().trim().optional(), filtro: z.enum(['google', 'sem_google', 'nunca']).optional(), inativos: z.string().optional(), inicio: z.coerce.number().int().min(0).default(0) }).parse(req.query);
     const where = []; const args = [];
     if (busca) { where.push('(nome LIKE ? OR cpf LIKE ? OR email LIKE ?)'); const t = `%${busca}%`; args.push(t, t.replace(/\D/g, '') ? `%${busca.replace(/\D/g, '')}%` : t, t); }
     if (inativos !== '1') where.push("COALESCE(status,'') <> 'inativo'");
     if (filtro === 'google') where.push('google_sub IS NOT NULL');
     if (filtro === 'sem_google') where.push('google_sub IS NULL AND COALESCE(portal_senha_revelada,0) = 1');
     if (filtro === 'nunca') where.push('COALESCE(portal_senha_revelada,0) = 0');
+    const filtroSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const total = Number((await db.execute({ sql: `SELECT COUNT(*) AS n FROM alunos ${filtroSql}`, args })).rows[0].n);
     const r = await db.execute({
       sql: `SELECT id, nome, cpf, email, status, google_sub, portal_senha_revelada, biometria_id FROM alunos
-            ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY nome LIMIT 300`,
-      args,
+            ${filtroSql} ORDER BY nome COLLATE NOCASE LIMIT ${TAMANHO_PAGINA} OFFSET ?`,
+      args: [...args, inicio],
     });
-    res.json(r.rows.map(resumo));
+    res.json({ total, itens: r.rows.map(resumo) });
   } catch (err) { next(err); }
 });
 

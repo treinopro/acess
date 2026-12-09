@@ -5804,7 +5804,7 @@ document.getElementById('form-cobranca').addEventListener('submit', async (ev) =
 
 // ---------------- ACESSO DOS ALUNOS AO PORTAL (admin e recepção) ----------------
 
-async function carregarAcessoPortal() {
+async function carregarAcessoPortal(ev, inicio = 0) {
   const tbody = document.getElementById('lista-acesso-portal');
   const q = new URLSearchParams();
   const busca = document.getElementById('acesso-portal-busca').value.trim();
@@ -5812,10 +5812,14 @@ async function carregarAcessoPortal() {
   if (busca) q.set('busca', busca);
   if (filtro) q.set('filtro', filtro);
   if (document.getElementById('acesso-portal-inativos').checked) q.set('inativos', '1');
+  q.set('inicio', String(inicio));
   try {
-    const lista = await api(`/api/acesso-portal?${q.toString()}`);
-    tbody.innerHTML = lista.length ? '' : '<tr><td colspan="5">Nenhum aluno encontrado.</td></tr>';
-    document.getElementById('acesso-portal-resumo').textContent = lista.length >= 300 ? 'Mostrando os 300 primeiros — use a busca para refinar.' : `${lista.length} aluno(s).`;
+    const { total, itens: lista } = await api(`/api/acesso-portal?${q.toString()}`);
+    if (inicio === 0) tbody.innerHTML = '';
+    document.getElementById('acesso-portal-mais')?.remove();
+    if (!total) tbody.innerHTML = '<tr><td colspan="5">Nenhum aluno encontrado.</td></tr>';
+    const mostrados = inicio + lista.length;
+    document.getElementById('acesso-portal-resumo').textContent = `Mostrando ${mostrados} de ${total} aluno(s).`;
     lista.forEach((a) => {
       const tr = el(`
         <tr>
@@ -5862,6 +5866,11 @@ async function carregarAcessoPortal() {
       });
       tbody.appendChild(tr);
     });
+    if (mostrados < total) {
+      const mais = el('<tr id="acesso-portal-mais"><td colspan="5" style="text-align:center"><button class="btn-secundario">Carregar mais</button></td></tr>');
+      mais.querySelector('button').addEventListener('click', () => carregarAcessoPortal(null, mostrados));
+      tbody.appendChild(mais);
+    }
   } catch (err) { mostrarToast(err.message, true); }
 }
 document.getElementById('btn-acesso-portal-buscar').addEventListener('click', carregarAcessoPortal);

@@ -5811,6 +5811,7 @@ async function carregarAcessoPortal() {
   const filtro = document.getElementById('acesso-portal-filtro').value;
   if (busca) q.set('busca', busca);
   if (filtro) q.set('filtro', filtro);
+  if (document.getElementById('acesso-portal-inativos').checked) q.set('inativos', '1');
   try {
     const lista = await api(`/api/acesso-portal?${q.toString()}`);
     tbody.innerHTML = lista.length ? '' : '<tr><td colspan="5">Nenhum aluno encontrado.</td></tr>';
@@ -5866,6 +5867,7 @@ async function carregarAcessoPortal() {
 document.getElementById('btn-acesso-portal-buscar').addEventListener('click', carregarAcessoPortal);
 document.getElementById('acesso-portal-busca').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); carregarAcessoPortal(); } });
 document.getElementById('acesso-portal-filtro').addEventListener('change', carregarAcessoPortal);
+document.getElementById('acesso-portal-inativos').addEventListener('change', carregarAcessoPortal);
 
 // ---------------- USUÁRIOS ----------------
 

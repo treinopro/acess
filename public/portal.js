@@ -703,6 +703,8 @@ document.getElementById('btn-chamar-professor-flutuante').addEventListener('clic
 
 function preencherDashboardHub(info) {
   alunoHubTreinoModo = info.treino_modo || 'nativo';
+  window.googleVinculadoHub = Boolean(info.google_vinculado); // portal-google.js só oferece "conectar" se ainda não conectou
+  if (typeof window.atualizarBotaoGoogleHub === 'function') window.atualizarBotaoGoogleHub();
   dadosPessoaisHubAtual = info.dados_pessoais || null;
 
   document.getElementById('hub-saudacao').textContent = `Olá, ${info.aluno_nome}!`;

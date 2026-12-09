@@ -197,6 +197,7 @@ router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
       treino_modo: aluno.treino_modo || 'nativo',
       treino_oculto: treinoOcultoParaAluno(aluno),
       tem_rosto_cadastrado: Boolean(aluno.face_descriptor),
+      google_vinculado: Boolean(aluno.google_sub),
       plano_atual: matricula.rows[0] || null,
       primeiro_acesso: primeiroAcesso,
       senha_gerada: senhaGerada,

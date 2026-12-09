@@ -58,6 +58,8 @@
       const r = await api(`/api/portal/google/vincular?cpf=${encodeURIComponent(cpfHubAtual)}&senha=${encodeURIComponent(senhaHubAtual)}`, { method: 'POST', body: JSON.stringify({ credential }) });
       msg.style.color = '#10b981';
       msg.textContent = `Conta Google conectada (${r.email}). Da próxima vez é só tocar em "Entrar com Google".`;
+      window.googleVinculadoHub = true;
+      document.getElementById('google-vincular-btn').innerHTML = '';
     } catch (err) {
       msg.style.color = '#f87171';
       msg.textContent = err.message;
@@ -76,7 +78,7 @@
       const dash = document.getElementById('painel-hub-dashboard');
       const observar = () => {
         const box = document.getElementById('google-vincular-box');
-        if (!dash.classList.contains('oculto') && cpfHubAtual && senhaHubAtual) {
+        if (!dash.classList.contains('oculto') && cpfHubAtual && senhaHubAtual && !window.googleVinculadoHub) {
           if (box.classList.contains('oculto')) {
             box.classList.remove('oculto');
             desenhar('google-vincular-btn', 'continue_with');
@@ -85,6 +87,7 @@
           box.classList.add('oculto');
         }
       };
+      window.atualizarBotaoGoogleHub = observar;
       new MutationObserver(observar).observe(dash, { attributes: true, attributeFilter: ['class'] });
     } catch (e) { /* sem Google: portal segue só com CPF e senha */ }
   }

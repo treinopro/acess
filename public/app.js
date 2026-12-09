@@ -5826,6 +5826,7 @@ async function carregarAcessoPortal() {
             <button class="btn-linha" data-acao="senha">Ver senha</button>
             ${a.ja_acessou ? '<button class="btn-linha" data-acao="refazer">Refazer 1º acesso</button>' : ''}
             ${a.google ? '<button class="btn-linha perigo" data-acao="desconectar">Desconectar Google</button>' : ''}
+            <button class="btn-linha" data-acao="historico">Histórico</button>
             <button class="btn-linha" data-acao="perfil">Abrir cadastro</button>
           </td>
         </tr>`);
@@ -5846,6 +5847,18 @@ async function carregarAcessoPortal() {
         try { await api(`/api/acesso-portal/${a.id}/google`, { method: 'DELETE' }); mostrarToast('Google desconectado.'); carregarAcessoPortal(); } catch (err) { mostrarToast(err.message, true); }
       });
       tr.querySelector('[data-acao="perfil"]').addEventListener('click', () => abrirPerfilAluno(a.id));
+      let linhaHist = null;
+      tr.querySelector('[data-acao="historico"]').addEventListener('click', async () => {
+        if (linhaHist) { linhaHist.remove(); linhaHist = null; return; }
+        try {
+          const d = await api(`/api/acesso-portal/${a.id}`);
+          const itens = d.historico.length
+            ? d.historico.map((h) => `<li>${parseDataHoraServidor(h.criado_em).toLocaleString('pt-BR')} — ${escapeHtml(h.usuario_email || 'usuário')} ${escapeHtml(h.acao)}</li>`).join('')
+            : '<li>Nenhuma ação registrada para este aluno.</li>';
+          linhaHist = el(`<tr><td colspan="5" style="background:#f8fafc"><b>Últimas ações no acesso ao portal</b><ul style="margin:6px 0 0 18px;font-size:13px">${itens}</ul></td></tr>`);
+          tr.after(linhaHist);
+        } catch (err) { mostrarToast(err.message, true); }
+      });
       tbody.appendChild(tr);
     });
   } catch (err) { mostrarToast(err.message, true); }

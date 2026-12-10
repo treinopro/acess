@@ -179,6 +179,7 @@ async function consultarStatusPagamento(pagamentoId, { permitirLiberarAcesso = t
             VALUES (?, ?, ?, ?, 'pix', NULL)`,
       args: [uuid(), cobranca.id, hoje, cobranca.valor_centavos],
     });
+    await ativarMatriculaDaCobranca(cobranca);
     quitouAgora = true;
   }
 
@@ -228,6 +229,25 @@ async function reativarAlunoSeEmDia(alunoId) {
 }
 
 /**
+ * Conta de matrícula quitada (por QUALQUER caminho: balcão, Pix de "pagar contas", edição manual...) → a matrícula
+ * pendente dela passa a ativa. Antes só o Pix pelo portal/totem fazia isso; quitada de outro jeito, a matrícula
+ * ficava "pendente" para sempre e o gerador de mensalidades (que só olha matrículas ativas) nunca mais cobrava.
+ * Nunca lança erro. Retorna true se ativou alguma.
+ */
+async function ativarMatriculaDaCobranca(cobranca) {
+  try {
+    if (!cobranca || !cobranca.matricula_id) return false;
+    const upd = await db.execute({ sql: `UPDATE matriculas SET status = 'ativa' WHERE id = ? AND status = 'pendente'`, args: [cobranca.matricula_id] });
+    if (!upd.rowsAffected) return false;
+    await reativarAlunoSeEmDia(cobranca.aluno_id).catch(() => {});
+    return true;
+  } catch (err) {
+    console.error('[matricula] não consegui ativar a matrícula da conta', cobranca && cobranca.id, err.message);
+    return false;
+  }
+}
+
+/**
  * Garante que uma cobrança paga por Pix do Mercado Pago (pedido "ORD...") tenha o lançamento em
  * pagamentos_cobranca — é dele que o Financeiro tira "Valor pago" e "Data paga". O fluxo de matrícula/cadastro/
  * upgrade só marcava a cobrança como 'pago' e deixava o pagamento sem lançamento. Idempotente e atômico
@@ -245,4 +265,4 @@ async function garantirPagamentoPixLancado(cobranca) {
   return r.rowsAffected > 0;
 }
 
-module.exports = { consultarContasAbertas, criarPagamentoAgregado, consultarStatusPagamento, garantirPagamentoPixLancado, reativarAlunoSeEmDia };
+module.exports = { consultarContasAbertas, criarPagamentoAgregado, consultarStatusPagamento, garantirPagamentoPixLancado, reativarAlunoSeEmDia, ativarMatriculaDaCobranca };

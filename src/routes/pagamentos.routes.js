@@ -7,6 +7,7 @@ const dbOffline = require('../db/clientOffline');
 const { autenticar, apenasAdmin } = require('../middleware/auth');
 const mercadopago = require('../services/payment/mercadopago.service');
 const { gerarCobrancasRecorrentes, ultimoDiaDoMes, resolverMatriculaDaConta, garantirVencidasAtualizadas } = require('../services/cobrancas.service');
+const pagamentoContas = require('../services/pagamentoContas.service');
 const assinaturas = require('../services/assinaturas.service');
 const { criarLimitador } = require('../middleware/rateLimit');
 const acessoTerminal = require('../services/acessoTerminal.service');
@@ -99,6 +100,7 @@ router.post('/cobrancas', autenticar, async (req, res, next) => {
               VALUES (?, ?, ?, ?, ?, ?)`,
         args: [uuid(), id, agora.slice(0, 10), dados.valor_centavos, dados.metodo_pagamento || 'manual', null],
       });
+      await pagamentoContas.ativarMatriculaDaCobranca({ id, aluno_id: dados.aluno_id, matricula_id: matriculaId });
     }
 
     // Best-effort, não bloqueia a resposta — uma conta nova (mesmo pendente)
@@ -224,6 +226,7 @@ router.put('/cobrancas/:id', autenticar, async (req, res, next) => {
     if (result.rowsAffected === 0) return res.status(404).json({ erro: 'Cobrança não encontrada.' });
     if (campos.includes('status')) {
       const cobrancaAtualizada = await buscarCobranca(req.params.id);
+      if (cobrancaAtualizada && dados.status === 'pago') await pagamentoContas.ativarMatriculaDaCobranca(cobrancaAtualizada);
       if (cobrancaAtualizada) acessoTerminal.notificarAgenteAtualizacaoAluno(cobrancaAtualizada.aluno_id);
     }
     res.json({ ok: true });
@@ -274,6 +277,7 @@ async function recalcularStatusCobranca(cobrancaId) {
       sql: `UPDATE cobrancas SET status = 'pago', pago_em = ? WHERE id = ?`,
       args: [ultimaData, cobrancaId],
     });
+    await pagamentoContas.ativarMatriculaDaCobranca(cobranca);
   } else {
     const vencida = cobranca.vencimento && cobranca.vencimento < new Date().toISOString().slice(0, 10);
     await db.execute({

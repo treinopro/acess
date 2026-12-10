@@ -5817,7 +5817,7 @@ async function carregarAcessoPortal(ev, inicio = 0) {
     const { total, itens: lista } = await api(`/api/acesso-portal?${q.toString()}`);
     if (inicio === 0) tbody.innerHTML = '';
     document.getElementById('acesso-portal-mais')?.remove();
-    if (!total) tbody.innerHTML = '<tr><td colspan="5">Nenhum aluno encontrado.</td></tr>';
+    if (!total) tbody.innerHTML = '<tr><td colspan="6">Nenhum aluno encontrado.</td></tr>';
     const mostrados = inicio + lista.length;
     document.getElementById('acesso-portal-resumo').textContent = `Mostrando ${mostrados} de ${total} aluno(s).`;
     lista.forEach((a) => {
@@ -5826,6 +5826,7 @@ async function carregarAcessoPortal(ev, inicio = 0) {
           <td>${escapeHtml(a.nome)}<div style="font-size:12px;color:#667085">${escapeHtml(a.cpf || '')}</div></td>
           <td>${escapeHtml(a.email) || '<span style="color:#b42318">sem e-mail</span>'}</td>
           <td><span class="badge ${a.ja_acessou ? 'ativo' : 'inadimplente'}">${a.ja_acessou ? 'já acessou' : 'nunca acessou'}</span></td>
+          <td>${a.ultimo_acesso ? parseDataHoraServidor(a.ultimo_acesso).toLocaleString('pt-BR') : '—'}</td>
           <td>${a.google ? '<span class="badge ativo">conectado</span>' : '—'}</td>
           <td>
             <button class="btn-linha" data-acao="senha">Ver senha</button>
@@ -5858,16 +5859,16 @@ async function carregarAcessoPortal(ev, inicio = 0) {
         try {
           const d = await api(`/api/acesso-portal/${a.id}`);
           const itens = d.historico.length
-            ? d.historico.map((h) => `<li>${parseDataHoraServidor(h.criado_em).toLocaleString('pt-BR')} — ${escapeHtml(h.usuario_email || 'usuário')} ${escapeHtml(h.acao)}</li>`).join('')
-            : '<li>Nenhuma ação registrada para este aluno.</li>';
-          linhaHist = el(`<tr><td colspan="5" style="background:#f8fafc"><b>Últimas ações no acesso ao portal</b><ul style="margin:6px 0 0 18px;font-size:13px">${itens}</ul></td></tr>`);
+            ? d.historico.map((h) => `<li>${parseDataHoraServidor(h.criado_em).toLocaleString('pt-BR')} — ${h.usuario_email ? escapeHtml(h.usuario_email) + ' ' : 'o aluno '}${escapeHtml(h.acao)}</li>`).join('')
+            : '<li>Nenhuma ação registrada ainda (o registro começou em 10/12/2026).</li>';
+          linhaHist = el(`<tr><td colspan="6" style="background:#f8fafc"><b>Últimas ações do aluno no portal e da equipe nesta tela</b><ul style="margin:6px 0 0 18px;font-size:13px">${itens}</ul></td></tr>`);
           tr.after(linhaHist);
         } catch (err) { mostrarToast(err.message, true); }
       });
       tbody.appendChild(tr);
     });
     if (mostrados < total) {
-      const mais = el('<tr id="acesso-portal-mais"><td colspan="5" style="text-align:center"><button class="btn-secundario">Carregar mais</button></td></tr>');
+      const mais = el('<tr id="acesso-portal-mais"><td colspan="6" style="text-align:center"><button class="btn-secundario">Carregar mais</button></td></tr>');
       mais.querySelector('button').addEventListener('click', () => carregarAcessoPortal(null, mostrados));
       tbody.appendChild(mais);
     }

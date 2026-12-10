@@ -15,26 +15,13 @@ router.use(autenticar, (req, res, next) => {
 });
 
 const TAMANHO_PAGINA = 100;
-let ok = false;
-async function garantirEstrutura() {
-  if (ok) return;
-  try { await db.execute('ALTER TABLE alunos ADD COLUMN google_sub TEXT'); }
-  catch (e) { if (!/duplicate column/i.test(e.message || '')) throw e; }
-  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_google_sub ON alunos(google_sub) WHERE google_sub IS NOT NULL');
-  await db.execute(`CREATE TABLE IF NOT EXISTS acesso_portal_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, aluno_id TEXT NOT NULL, usuario_id TEXT, usuario_email TEXT,
-    acao TEXT NOT NULL, criado_em TEXT DEFAULT (datetime('now')))`);
-  ok = true;
-}
-
-async function registrar(req, alunoId, acao) {
-  await db.execute({ sql: 'INSERT INTO acesso_portal_log (aluno_id, usuario_id, usuario_email, acao) VALUES (?, ?, ?, ?)', args: [alunoId, req.usuario.id || null, req.usuario.email || null, acao] });
-}
+const { garantirEstrutura, registrar: registrarLog } = require('../services/acessoPortalLog.service');
+const registrar = (req, alunoId, acao) => registrarLog(alunoId, acao, req.usuario);
 
 function resumo(a) {
   return {
     id: a.id, nome: a.nome, cpf: a.cpf, email: a.email || '', status: a.status,
-    google: Boolean(a.google_sub), ja_acessou: Boolean(a.portal_senha_revelada), tem_senha: Boolean(a.biometria_id),
+    ultimo_acesso: a.ultimo_acesso || null, google: Boolean(a.google_sub), ja_acessou: Boolean(a.portal_senha_revelada), tem_senha: Boolean(a.biometria_id),
   };
 }
 
@@ -52,8 +39,9 @@ router.get('/', async (req, res, next) => {
     const filtroSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
     const total = Number((await db.execute({ sql: `SELECT COUNT(*) AS n FROM alunos ${filtroSql}`, args })).rows[0].n);
     const r = await db.execute({
-      sql: `SELECT id, nome, cpf, email, status, google_sub, portal_senha_revelada, biometria_id FROM alunos
-            ${filtroSql} ORDER BY nome COLLATE NOCASE LIMIT ${TAMANHO_PAGINA} OFFSET ?`,
+      sql: `SELECT id, nome, cpf, email, status, google_sub, portal_senha_revelada, biometria_id,
+                   (SELECT MAX(criado_em) FROM acesso_portal_log l WHERE l.aluno_id = alunos.id AND l.usuario_email IS NULL AND l.acao = 'entrou no portal') AS ultimo_acesso
+            FROM alunos ${filtroSql} ORDER BY nome COLLATE NOCASE LIMIT ${TAMANHO_PAGINA} OFFSET ?`,
       args: [...args, inicio],
     });
     res.json({ total, itens: r.rows.map(resumo) });
@@ -66,7 +54,7 @@ router.get('/:id', async (req, res, next) => {
     await garantirEstrutura();
     const a = (await db.execute({ sql: 'SELECT id, nome, cpf, email, status, google_sub, portal_senha_revelada, biometria_id FROM alunos WHERE id = ?', args: [req.params.id] })).rows[0];
     if (!a) return res.status(404).json({ erro: 'Aluno não encontrado.' });
-    const log = await db.execute({ sql: 'SELECT usuario_email, acao, criado_em FROM acesso_portal_log WHERE aluno_id = ? ORDER BY id DESC LIMIT 10', args: [a.id] });
+    const log = await db.execute({ sql: 'SELECT usuario_email, acao, criado_em FROM acesso_portal_log WHERE aluno_id = ? ORDER BY id DESC LIMIT 30', args: [a.id] });
     res.json({ ...resumo(a), historico: log.rows });
   } catch (err) { next(err); }
 });

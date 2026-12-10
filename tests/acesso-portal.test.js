@@ -37,3 +37,18 @@ test('recepção vê senha (com histórico), desconecta Google; professor é bar
     assert.deepEqual(det.historico.map((h) => h.acao), ['desconectou o Google', 'consultou a senha']);
   } finally { s.close(); }
 });
+
+test('ações do aluno entram no histórico (com limite de repetição) e aparece o último acesso', async () => {
+  const { registrarDoAluno } = require('../src/services/acessoPortalLog.service');
+  const s = await subir().catch(() => null);
+  const srv = s || await new Promise((ok) => { const app = express(); app.use(express.json()); app.use('/api/acesso-portal', rotas); const x = app.listen(0, () => ok(x)); });
+  try {
+    await registrarDoAluno('a2', 'entrou no portal', { minutosEntre: 30 });
+    await registrarDoAluno('a2', 'entrou no portal', { minutosEntre: 30 }); // repetido dentro de 30 min: ignorado
+    await registrarDoAluno('a2', 'concluiu um treino');
+    const det = await (await chamar(srv, 'recepcao', 'GET', '/a2')).json();
+    assert.deepEqual(det.historico.map((h) => [h.acao, h.usuario_email]), [['concluiu um treino', null], ['entrou no portal', null]]);
+    const lista = await (await chamar(srv, 'recepcao', 'GET', '?busca=Beto')).json();
+    assert.ok(lista.itens[0].ultimo_acesso);
+  } finally { srv.close(); }
+});

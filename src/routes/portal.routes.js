@@ -43,6 +43,7 @@ const { normalizarCpf } = require('../utils/cpf');
 
 const periodizacao = require('../services/periodizacao.service');
 const anamnese = require('../services/anamnese.service');
+const acessoPortalLog = require('../services/acessoPortalLog.service');
 const router = express.Router();
 
 // Portal é público e sem login (prova de identidade é só o CPF — ver
@@ -192,6 +193,7 @@ router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
     // aluno após" (treinos.visivel_portal / treinos.data_fim, aplicados em
     // GET /treino abaixo) — ou quando o cadastro do aluno está INATIVO ou
     // TRANCADO (ver treinoOcultoParaAluno).
+    acessoPortalLog.registrarDoAluno(aluno.id, 'entrou no portal', { minutosEntre: 30 });
     res.json({
       aluno_nome: aluno.nome,
       treino_modo: aluno.treino_modo || 'nativo',
@@ -469,6 +471,7 @@ router.post('/treino/:id/concluir-treino', limitadorSenhaPortal, async (req, res
       args: [req.params.id],
     });
     const conquistasNovas = await gamificacao.verificarConquistas(aluno.id);
+    acessoPortalLog.registrarDoAluno(aluno.id, 'concluiu um treino');
 
     res.json({ ok: true, aluno_nome: aluno.nome, conquistas_novas: conquistasNovas });
   } catch (err) {
@@ -573,6 +576,7 @@ router.post('/chamar-professor', limitadorSenhaPortal, async (req, res, next) =>
     // pra "troquei de exercício e chamei de novo" (que precisa alertar).
     try {
       const resultado = await webPush.enviarParaTodoStaff({ titulo: '🙋 Chamado do aluno', corpo, url: '/index.html', tag: `chamar-professor-${chaveContexto}` });
+      acessoPortalLog.registrarDoAluno(aluno.id, dados.exercicio ? `chamou o professor (${dados.exercicio})` : 'chamou o professor', { minutosEntre: 1 });
       res.json(resultado);
     } catch (erroChamado) {
       // Falha ao avisar (VAPID não configurado, nenhum staff inscrito, etc.)
@@ -729,6 +733,7 @@ router.post('/vincular/facial', limitadorVincularFacial, async (req, res, next) 
       mensagem: 'Primeiro cadastro de reconhecimento facial pelo portal (CPF).',
     });
 
+    acessoPortalLog.registrarDoAluno(aluno.id, 'cadastrou o rosto');
     res.json({ ok: true, aluno_nome: aluno.nome });
   } catch (err) {
     next(err);
@@ -1496,6 +1501,7 @@ router.post('/google', limitadorGoogle, async (req, res, next) => {
         code: 'sem_conta',
       });
     }
+    acessoPortalLog.registrarDoAluno(aluno.id, 'entrou com Google');
     res.json({ cpf: aluno.cpf, senha: aluno.portal_senha_revelada ? (aluno.biometria_id || null) : null });
   } catch (err) { next(err); }
 });
@@ -1513,6 +1519,7 @@ router.post('/google/vincular', limitadorSenhaPortal, async (req, res, next) => 
     const uso = await db.execute({ sql: 'SELECT id FROM alunos WHERE google_sub = ? AND id <> ?', args: [g.sub, auth.aluno.id] });
     if (uso.rows.length) return res.status(409).json({ erro: 'Esta conta Google já está conectada a outro aluno.' });
     await db.execute({ sql: 'UPDATE alunos SET google_sub = ? WHERE id = ?', args: [g.sub, auth.aluno.id] });
+    acessoPortalLog.registrarDoAluno(auth.aluno.id, 'conectou o Google');
     res.json({ ok: true, email: g.email });
   } catch (err) { next(err); }
 });

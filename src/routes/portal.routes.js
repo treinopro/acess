@@ -296,6 +296,32 @@ router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
 // listarPendenciasAjusteCarga em pendencias.routes.js).
 const LIMITE_REPETICOES_SEM_AJUSTE = 13;
 
+// GET /api/portal/periodizacao?cpf=&senha= — macrociclo do aluno (só leitura).
+// NUNCA devolve observacoes_internas (anotação privada do professor).
+router.get('/periodizacao', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const autenticado = await autenticarAlunoPortal(cpf, senha);
+    if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
+    const aluno = autenticado.aluno;
+    if (treinoOcultoParaAluno(aluno)) return res.json([]);
+    const ps = await db.execute({
+      sql: `SELECT id, nome, objetivo, data_inicio FROM periodizacoes
+            WHERE aluno_id = ? AND visivel_portal = 1 ORDER BY data_inicio DESC`,
+      args: [aluno.id],
+    });
+    const saida = [];
+    for (const p of ps.rows) {
+      const f = await db.execute({
+        sql: 'SELECT nome, foco, semanas, series_repeticoes, intensidade FROM periodizacao_fases WHERE periodizacao_id = ? ORDER BY ordem',
+        args: [p.id],
+      });
+      saida.push({ ...p, fases: f.rows });
+    }
+    res.json(saida);
+  } catch (err) { next(err); }
+});
+
 // POST /api/portal/treino/exercicio/:id/concluir { cpf, senha, concluido, peso_usado?, repeticoes_max? } —
 // o aluno marca/desmarca um exercício como feito, direto do portal. Só é
 // permitido se o exercício pertencer a um treino do PRÓPRIO aluno

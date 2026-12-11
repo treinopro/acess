@@ -217,6 +217,7 @@
           <button class="perfil-tab-btn" data-tab="matriculas">Matrículas</button>
           <button class="perfil-tab-btn" data-tab="financeiro">Financeiro</button>
           <button class="perfil-tab-btn" data-tab="treino">Treino</button>
+          <button class="perfil-tab-btn" data-tab="periodizacao">Periodização &amp; testes</button>
         </div>
 
         <!-- ABA: Dados pessoais -->
@@ -420,6 +421,55 @@
           <table class="tabela">
             <thead><tr><th>Data</th><th>Turma</th><th>Status</th></tr></thead>
             <tbody id="perfil-lista-agendamentos"></tbody>
+          </table>
+        </div>
+
+        <!-- ABA: Periodização & testes físicos -->
+        <div class="perfil-tab-painel oculto" data-tab-painel="periodizacao">
+          <div class="secao-topo">
+            <h3 style="margin:0">Periodização</h3>
+            <button type="button" class="btn-secundario" id="btn-nova-periodizacao">+ Nova periodização</button>
+          </div>
+          <form id="form-periodizacao" class="form-painel oculto" style="margin:10px 0">
+            <input type="hidden" id="per-id" />
+            <div class="grid-form">
+              <div><label>Nome</label><input id="per-nome" required maxlength="120" placeholder="ex: Macrociclo 12 semanas" /></div>
+              <div><label>Objetivo</label><input id="per-objetivo" maxlength="300" placeholder="ex: hipertrofia" /></div>
+              <div><label>Início</label><input id="per-inicio" type="date" required /></div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" id="per-visivel" checked style="width:auto" /> Mostrar ao aluno no portal</label>
+            <label>Observações internas (só a equipe vê)</label>
+            <textarea id="per-obs" rows="2" maxlength="2000"></textarea>
+            <h4 style="margin:12px 0 4px">Fases (mesociclos)</h4>
+            <div id="per-fases"></div>
+            <button type="button" class="btn-secundario" id="btn-per-add-fase">+ Fase</button>
+            <div class="form-acoes">
+              <button type="button" class="btn-secundario" id="btn-per-cancelar">Cancelar</button>
+              <button type="submit" class="btn-primario">Salvar periodização</button>
+            </div>
+          </form>
+          <div id="per-lista" style="margin:10px 0 24px"></div>
+
+          <h3 style="margin:24px 0 0">Testes físicos — resistência do tronco</h3>
+          <form id="form-teste-fisico" class="form-painel" style="margin:10px 0">
+            <div class="grid-form">
+              <div><label>Data</label><input id="tf-data" type="date" required /></div>
+              <div><label>Teste</label>
+                <select id="tf-tipo">
+                  <option value="prancha">Prancha frontal</option>
+                  <option value="prancha_lateral_d">Prancha lateral direita</option>
+                  <option value="prancha_lateral_e">Prancha lateral esquerda</option>
+                  <option value="sorensen">Sorensen (extensores)</option>
+                  <option value="flexao_tronco">Flexão de tronco</option>
+                </select></div>
+              <div><label>Tempo (segundos)</label><input id="tf-seg" type="number" min="0" max="3600" required /></div>
+              <div><label>Observação</label><input id="tf-obs" maxlength="300" /></div>
+            </div>
+            <div class="form-acoes"><button type="submit" class="btn-primario">Registrar teste</button></div>
+          </form>
+          <table class="tabela">
+            <thead><tr><th>Data</th><th>Teste</th><th>Tempo</th><th>Observação</th><th>Ações</th></tr></thead>
+            <tbody id="tf-lista"></tbody>
           </table>
         </div>
 

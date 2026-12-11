@@ -1716,6 +1716,7 @@ async function abrirPerfilAluno(alunoId, abaInicial = 'dados') {
 function trocarAbaPerfil(nomeAba) {
   document.querySelectorAll('.perfil-tab-btn').forEach((b) => b.classList.toggle('ativo', b.dataset.tab === nomeAba));
   document.querySelectorAll('.perfil-tab-painel').forEach((p) => p.classList.toggle('oculto', p.dataset.tabPainel !== nomeAba));
+  if (nomeAba === 'periodizacao' && perfilAtualId) carregarPeriodizacaoPerfil();
   if (nomeAba === 'acessos' && perfilAtualId && perfilAcessosCarregadoPara !== perfilAtualId) carregarAcessosRecentesPerfil();
 }
 
@@ -7729,3 +7730,124 @@ if (estado.token && estado.usuario) {
 } else {
   mostrarLogin();
 }
+
+
+// ---------------- Periodização & testes físicos (port do TreinoPro, 2026-12) ----------------
+const NOMES_TESTE_FISICO = { prancha: 'Prancha frontal', prancha_lateral_d: 'Prancha lateral dir.', prancha_lateral_e: 'Prancha lateral esq.', sorensen: 'Sorensen', flexao_tronco: 'Flexão de tronco' };
+const fmtDataIso = (d) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('pt-BR') : '—');
+let periodizacoesPerfil = [];
+
+function adicionarLinhaFase(f = {}) {
+  const linha = el(`<div class="grid-form" style="align-items:end;margin-bottom:6px">
+    <div><label>Fase</label><input class="fase-nome" maxlength="80" placeholder="ex: Hipertrofia" /></div>
+    <div><label>Foco</label><input class="fase-foco" maxlength="200" /></div>
+    <div><label>Semanas</label><input class="fase-sem" type="number" min="1" max="52" value="4" /></div>
+    <div><label>Séries x reps</label><input class="fase-sr" maxlength="60" placeholder="3x12" /></div>
+    <div><label>Intensidade</label><input class="fase-int" maxlength="60" /></div>
+    <div><button type="button" class="btn-secundario perigo fase-rem">Remover</button></div></div>`);
+  linha.querySelector('.fase-nome').value = f.nome || '';
+  linha.querySelector('.fase-foco').value = f.foco || '';
+  linha.querySelector('.fase-sem').value = f.semanas || 4;
+  linha.querySelector('.fase-sr').value = f.series_repeticoes || '';
+  linha.querySelector('.fase-int').value = f.intensidade || '';
+  linha.querySelector('.fase-rem').addEventListener('click', () => linha.remove());
+  document.getElementById('per-fases').appendChild(linha);
+}
+
+function abrirFormPeriodizacao(p) {
+  const form = document.getElementById('form-periodizacao');
+  form.classList.remove('oculto');
+  document.getElementById('per-id').value = p ? p.id : '';
+  document.getElementById('per-nome').value = p ? p.nome : '';
+  document.getElementById('per-objetivo').value = (p && p.objetivo) || '';
+  document.getElementById('per-inicio').value = p ? p.data_inicio : new Date().toISOString().slice(0, 10);
+  document.getElementById('per-visivel').checked = p ? Boolean(p.visivel_portal) : true;
+  document.getElementById('per-obs').value = (p && p.observacoes_internas) || '';
+  document.getElementById('per-fases').innerHTML = '';
+  (p ? p.fases : [{}]).forEach(adicionarLinhaFase);
+}
+
+async function carregarPeriodizacaoPerfil() {
+  const alunoId = perfilAtualId;
+  try {
+    const [pers, testes] = await Promise.all([
+      api(`/api/periodizacao?aluno_id=${alunoId}`),
+      api(`/api/periodizacao/testes?aluno_id=${alunoId}`),
+    ]);
+    if (alunoId !== perfilAtualId) return;
+    periodizacoesPerfil = pers;
+    const lista = document.getElementById('per-lista');
+    lista.innerHTML = pers.length ? '' : '<p style="color:#667085;font-size:13px">Nenhuma periodização cadastrada.</p>';
+    pers.forEach((p) => {
+      const total = p.fases.reduce((a, f) => a + f.semanas, 0);
+      const caixa = el(`<div class="form-painel" style="margin-bottom:8px">
+        <div class="secao-topo" style="align-items:center"><strong>${escapeHtml(p.nome)}</strong>
+          <span><button type="button" class="btn-secundario b-edit">Editar</button> <button type="button" class="btn-secundario perigo b-del">Excluir</button></span></div>
+        <small>Início ${fmtDataIso(p.data_inicio)} · ${total} semanas${p.objetivo ? ' · ' + escapeHtml(p.objetivo) : ''}${p.visivel_portal ? '' : ' · oculta do aluno'}</small>
+        <ol style="margin:6px 0 0;padding-left:18px">${p.fases.map((f) => `<li>${escapeHtml(f.nome)} — ${f.semanas} sem.${f.foco ? ' · ' + escapeHtml(f.foco) : ''}${f.series_repeticoes ? ' · ' + escapeHtml(f.series_repeticoes) : ''}${f.intensidade ? ' · ' + escapeHtml(f.intensidade) : ''}</li>`).join('')}</ol>
+        ${p.observacoes_internas ? `<small style="color:#667085">Obs. interna: ${escapeHtml(p.observacoes_internas)}</small>` : ''}</div>`);
+      caixa.querySelector('.b-edit').addEventListener('click', () => abrirFormPeriodizacao(p));
+      caixa.querySelector('.b-del').addEventListener('click', async () => {
+        if (!(await confirmar(`Excluir a periodização "${p.nome}"?`))) return;
+        try { await api(`/api/periodizacao/${p.id}`, { method: 'DELETE' }); carregarPeriodizacaoPerfil(); } catch (e) { mostrarToast(e.message, true); }
+      });
+      lista.appendChild(caixa);
+    });
+    const tb = document.getElementById('tf-lista');
+    tb.innerHTML = testes.length ? '' : '<tr><td colspan="5">Nenhum teste registrado.</td></tr>';
+    testes.forEach((t) => {
+      const tr = el(`<tr><td>${fmtDataIso(t.data)}</td><td>${escapeHtml(NOMES_TESTE_FISICO[t.tipo] || t.tipo)}</td><td>${t.segundos} s</td><td>${escapeHtml(t.observacao) || '—'}</td><td><button type="button" class="btn-secundario perigo">Excluir</button></td></tr>`);
+      tr.querySelector('button').addEventListener('click', async () => {
+        if (!(await confirmar('Excluir este teste?'))) return;
+        try { await api(`/api/periodizacao/testes/${t.id}`, { method: 'DELETE' }); carregarPeriodizacaoPerfil(); } catch (e) { mostrarToast(e.message, true); }
+      });
+      tb.appendChild(tr);
+    });
+  } catch (err) { mostrarToast(err.message, true); }
+}
+
+document.getElementById('btn-nova-periodizacao').addEventListener('click', () => abrirFormPeriodizacao(null));
+document.getElementById('btn-per-add-fase').addEventListener('click', () => adicionarLinhaFase());
+document.getElementById('btn-per-cancelar').addEventListener('click', () => document.getElementById('form-periodizacao').classList.add('oculto'));
+document.getElementById('form-periodizacao').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fases = [...document.querySelectorAll('#per-fases > div')].map((l) => ({
+    nome: l.querySelector('.fase-nome').value.trim(),
+    foco: l.querySelector('.fase-foco').value.trim() || null,
+    semanas: Number(l.querySelector('.fase-sem').value) || 1,
+    series_repeticoes: l.querySelector('.fase-sr').value.trim() || null,
+    intensidade: l.querySelector('.fase-int').value.trim() || null,
+  })).filter((f) => f.nome);
+  const id = document.getElementById('per-id').value;
+  const corpo = {
+    nome: document.getElementById('per-nome').value.trim(),
+    objetivo: document.getElementById('per-objetivo').value.trim() || null,
+    data_inicio: document.getElementById('per-inicio').value,
+    visivel_portal: document.getElementById('per-visivel').checked,
+    observacoes_internas: document.getElementById('per-obs').value.trim() || null,
+    fases,
+  };
+  try {
+    if (id) await api(`/api/periodizacao/${id}`, { method: 'PUT', body: JSON.stringify(corpo) });
+    else await api('/api/periodizacao', { method: 'POST', body: JSON.stringify({ ...corpo, aluno_id: perfilAtualId }) });
+    document.getElementById('form-periodizacao').classList.add('oculto');
+    mostrarToast('Periodização salva.');
+    carregarPeriodizacaoPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('form-teste-fisico').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/periodizacao/testes', { method: 'POST', body: JSON.stringify({
+      aluno_id: perfilAtualId,
+      data: document.getElementById('tf-data').value,
+      tipo: document.getElementById('tf-tipo').value,
+      segundos: Number(document.getElementById('tf-seg').value),
+      observacao: document.getElementById('tf-obs').value.trim() || null,
+    }) });
+    document.getElementById('tf-seg').value = ''; document.getElementById('tf-obs').value = '';
+    mostrarToast('Teste registrado.');
+    carregarPeriodizacaoPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('tf-data').value = new Date().toISOString().slice(0, 10);

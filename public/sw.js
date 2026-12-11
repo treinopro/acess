@@ -118,7 +118,7 @@
 // v24 (2026-09-02): botao "Chamar professor" no portal (push pro staff via
 // push_subscriptions_staff, ver src/routes/push.routes.js) + botao "🔔
 // Chamado do aluno" no painel do professor (index.html/app.js) pra ativar.
-const CACHE_NAME = 'academia-shell-v24';
+const CACHE_NAME = 'academia-shell-v25';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

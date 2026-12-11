@@ -151,7 +151,11 @@ if (criarModuloAvaliaPro) {
     db: envolverClienteLibsql(dbCru),
     academia: envolverClienteLibsql(dbCru),
     modo: 'academia',
-    armazenamento: process.env.AVALIAPRO_ARMAZENAMENTO || (avaliaProNaNuvem ? 'banco' : 'disco'),
+    // nuvem: só banco. Recepção com o MESMO banco remoto da nuvem: misto
+    // (fotos no banco, aparecem online; vídeo segue em arquivo local).
+    // Banco local em arquivo: tudo em disco, como sempre foi.
+    armazenamento: process.env.AVALIAPRO_ARMAZENAMENTO ||
+      (avaliaProNaNuvem ? 'banco' : (/^(libsql|https?|wss?):/i.test(process.env.DATABASE_URL || '') ? 'misto' : 'disco')),
     autor: (req) => req.usuario?.id || 'academia',
   });
   // GET /avaliacoes/api/midias/:id é carregado por <img src> e <video src>

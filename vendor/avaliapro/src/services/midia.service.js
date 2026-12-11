@@ -65,7 +65,8 @@ const LIMITE_BYTES_BANCO = {
 const PREFIXO_BANCO = 'banco:';
 
 function armazenamentoPadrao() {
-  return (process.env.MIDIA_ARMAZENAMENTO || 'disco').toLowerCase() === 'banco' ? 'banco' : 'disco';
+  const v = (process.env.MIDIA_ARMAZENAMENTO || 'disco').toLowerCase();
+  return v === 'banco' || v === 'misto' ? v : 'disco';
 }
 
 function garantirPasta(dir) {
@@ -97,26 +98,33 @@ function caminhoRelativo({ avaliandoId, avaliacaoId, categoria, chave, mime }) {
 
 function criarServico({ dbGet, dbAll, dbRun, armazenamento }) {
   const modoArmazenamento = armazenamento || armazenamentoPadrao();
-  const noBanco = modoArmazenamento === 'banco';
-  if (!noBanco) garantirPasta(MEDIA_DIR);
+  // 'disco'  → tudo em arquivo (computador da recepção, banco local)
+  // 'banco'  → imagens no banco, vídeo recusado (versão online)
+  // 'misto'  → imagens no banco e vídeo em arquivo: o computador da
+  //            recepção quando usa o MESMO banco da nuvem, para que as
+  //            fotos feitas lá apareçam online (vídeo continua só local)
+  const soBanco = modoArmazenamento === 'banco';
+  const imagemNoBanco = modoArmazenamento !== 'disco';
+  if (!soBanco) garantirPasta(MEDIA_DIR);
 
   return {
     MEDIA_DIR,
     caminhoAbsoluto,
     armazenamento: modoArmazenamento,
     // Vídeo dos testes funcionais só cabe em disco.
-    aceitaVideo: !noBanco,
+    aceitaVideo: !soBanco,
 
     // `dados` é um Buffer. `mime` e `categoria` são obrigatórios.
     async salvar({ avaliandoId, avaliacaoId, categoria, chave, mime, dados, largura, altura }) {
-      if (noBanco && !LIMITE_BYTES_BANCO[categoria]) {
+      const vaiParaBanco = imagemNoBanco && !!LIMITE_BYTES_BANCO[categoria];
+      if (soBanco && !LIMITE_BYTES_BANCO[categoria]) {
         const e = new Error(
           'Vídeos dos testes funcionais só são guardados no computador da ' +
           'recepção — esta versão online guarda apenas fotos.');
         e.status = 415;
         throw e;
       }
-      const limite = (noBanco ? LIMITE_BYTES_BANCO : LIMITE_BYTES)[categoria] || 25 * 1024 * 1024;
+      const limite = (vaiParaBanco ? LIMITE_BYTES_BANCO : LIMITE_BYTES)[categoria] || 25 * 1024 * 1024;
       if (dados.length > limite) {
         const e = new Error(
           `Arquivo de ${(dados.length / 1024 / 1024).toFixed(1)} MB excede o limite ` +
@@ -132,7 +140,7 @@ function criarServico({ dbGet, dbAll, dbRun, armazenamento }) {
 
       const id = crypto.randomUUID();
       let relativo;
-      if (noBanco) {
+      if (vaiParaBanco) {
         relativo = PREFIXO_BANCO + id;
       } else {
         relativo = caminhoRelativo({ avaliandoId, avaliacaoId, categoria, chave, mime });
@@ -159,7 +167,7 @@ function criarServico({ dbGet, dbAll, dbRun, armazenamento }) {
         id, avaliacaoId, categoria, chave || null, relativo,
         mime, dados.length, largura || null, altura || null
       );
-      if (noBanco) {
+      if (vaiParaBanco) {
         try {
           await dbRun('INSERT INTO midias_dados (midia_id, dados_base64) VALUES (?,?)',
             id, dados.toString('base64'));
@@ -288,7 +296,7 @@ function criarServico({ dbGet, dbAll, dbRun, armazenamento }) {
         total,
         porCategoria,
         liberados: Number(lib?.n || 0),
-        pasta: noBanco ? '(banco de dados)' : MEDIA_DIR,
+        pasta: soBanco ? '(banco de dados)' : MEDIA_DIR,
         armazenamento: modoArmazenamento,
       };
     },

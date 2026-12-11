@@ -1,0 +1,299 @@
+/* AvaliaPro — folha de estilo única.
+   Alvo é o notebook (item 3 do pedido), então o layout parte do
+   desktop e se adapta para telas estreitas, e não o contrário. */
+
+:root {
+  --fundo: #0f1216;
+  --painel: #171b21;
+  --painel2: #1e242c;
+  --borda: #2a323d;
+  --texto: #e8edf4;
+  --suave: #93a1b3;
+  --acento: #4a9eff;
+  --verde: #3fbf7f;
+  --vermelho: #ff6b6b;
+  --amarelo: #ffc247;
+  --raio: 10px;
+  --sombra: 0 2px 12px rgba(0, 0, 0, .35);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --fundo: #f4f6f9;
+    --painel: #ffffff;
+    --painel2: #eef1f6;
+    --borda: #d7dde7;
+    --texto: #17202b;
+    --suave: #5d6b7d;
+    --sombra: 0 1px 6px rgba(20, 30, 45, .09);
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--fundo);
+  color: var(--texto);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ── topo ───────────────────────────────────────────────────── */
+.topo {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 12px 20px;
+  background: var(--painel); border-bottom: 1px solid var(--borda);
+  position: sticky; top: 0; z-index: 20;
+}
+.topo-marca { display: flex; align-items: center; gap: 10px; }
+.topo-logo {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  background: var(--acento); color: #fff; border-radius: 9px;
+  font-size: 19px; font-weight: 700;
+}
+.topo-marca b { display: block; font-size: 16px; letter-spacing: .2px; }
+.topo-sub { font-size: 11.5px; color: var(--suave); }
+.topo-nav { display: flex; gap: 6px; }
+
+.btn-nav {
+  background: transparent; border: 1px solid transparent; color: var(--suave);
+  padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 14px;
+}
+.btn-nav:hover { color: var(--texto); background: var(--painel2); }
+.btn-nav.ativo { color: var(--texto); background: var(--painel2); border-color: var(--borda); }
+
+main {
+  max-width: 1180px; margin: 0 auto; padding: 22px 20px 80px;
+}
+
+/* ── blocos ─────────────────────────────────────────────────── */
+.cartao {
+  background: var(--painel); border: 1px solid var(--borda);
+  border-radius: var(--raio); padding: 16px; margin-bottom: 14px;
+}
+.cartao-titulo {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 12px; flex-wrap: wrap;
+}
+.cartao-titulo h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.cartao-titulo h3 { margin: 0; font-size: 15px; font-weight: 650; }
+
+.vazio {
+  color: var(--suave); text-align: center; padding: 28px 12px;
+  border: 1px dashed var(--borda); border-radius: var(--raio); font-size: 14px;
+}
+.carregando { color: var(--suave); padding: 40px; text-align: center; }
+
+.nota { font-size: 12.5px; color: var(--suave); margin: 6px 0 0; }
+
+/* ── botões ─────────────────────────────────────────────────── */
+.btn {
+  background: var(--acento); color: #fff; border: 1px solid transparent;
+  padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  font-size: 14px; font-weight: 550; font-family: inherit;
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.btn.contorno { background: transparent; color: var(--texto); border-color: var(--borda); }
+.btn.contorno:hover { background: var(--painel2); filter: none; }
+.btn.perigo { background: var(--vermelho); }
+.btn.verde { background: var(--verde); }
+.btn.pequeno { padding: 5px 10px; font-size: 12.5px; }
+.acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ── formulários ────────────────────────────────────────────── */
+.campos {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+.campo { display: flex; flex-direction: column; gap: 5px; }
+.campo > label { font-size: 12.5px; color: var(--suave); }
+.campo input, .campo select, .campo textarea {
+  background: var(--painel2); border: 1px solid var(--borda); color: var(--texto);
+  padding: 8px 10px; border-radius: 7px; font: inherit; font-size: 14px; width: 100%;
+}
+.campo input:focus, .campo select:focus, .campo textarea:focus {
+  outline: 2px solid var(--acento); outline-offset: -1px; border-color: transparent;
+}
+.campo textarea { resize: vertical; min-height: 56px; }
+.campo.largo { grid-column: 1 / -1; }
+.campo-par { display: flex; gap: 6px; }
+.campo-par input { flex: 1; min-width: 0; }
+
+/* Aviso de variação entre as duas medidas da mesma dobra. */
+.dobra-cv { font-size: 11px; min-height: 15px; }
+.dobra-cv.ok { color: var(--verde); }
+.dobra-cv.alerta { color: var(--amarelo); }
+
+/* ── campo preenchido por leitura de foto ───────────────────── */
+/* A marcação visual é o coração da conferência: quem olha a tela
+   precisa distinguir num relance o que ele digitou do que a máquina
+   leu, e dentro do que a máquina leu, o que exige atenção. */
+.campo.lido input, .campo.lido select { border-color: var(--acento); }
+.campo.conferir input, .campo.conferir select {
+  border-color: var(--amarelo); background: color-mix(in srgb, var(--amarelo) 9%, var(--painel2));
+}
+.campo-origem {
+  font-size: 11px; color: var(--acento); display: flex; align-items: center;
+  gap: 5px; flex-wrap: wrap;
+}
+.campo.conferir .campo-origem { color: var(--amarelo); }
+.campo-origem .trecho {
+  color: var(--suave); font-style: italic;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+
+/* ── listas ─────────────────────────────────────────────────── */
+.lista { display: flex; flex-direction: column; gap: 8px; }
+.linha {
+  display: flex; align-items: center; gap: 12px; padding: 11px 13px;
+  background: var(--painel2); border: 1px solid var(--borda);
+  border-radius: 9px; cursor: pointer;
+}
+.linha:hover { border-color: var(--acento); }
+.linha-principal { flex: 1; min-width: 0; }
+.linha-principal b { display: block; font-size: 14.5px; }
+.linha-secundaria { font-size: 12.5px; color: var(--suave); }
+.linha .marca { font-size: 12px; color: var(--suave); white-space: nowrap; }
+
+.selo {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 2px 7px; border-radius: 20px;
+  background: var(--painel); border: 1px solid var(--borda); color: var(--suave);
+}
+.selo.foto { border-color: var(--acento); color: var(--acento); }
+.selo.alerta { border-color: var(--amarelo); color: var(--amarelo); }
+.selo.ok { border-color: var(--verde); color: var(--verde); }
+
+/* ── tabelas ────────────────────────────────────────────────── */
+.tabela-rolagem { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--borda); }
+th:first-child, td:first-child { text-align: left; }
+thead th { color: var(--suave); font-weight: 550; font-size: 12.5px; white-space: nowrap; }
+tbody tr:hover { background: var(--painel2); }
+td.num { font-variant-numeric: tabular-nums; }
+.bom { color: var(--verde); }
+.ruim { color: var(--vermelho); }
+.neutro { color: var(--suave); }
+
+/* ── grade de fotos posturais / vídeos ──────────────────────── */
+.grade-midia {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 12px;
+}
+.midia-caixa {
+  background: var(--painel2); border: 1px solid var(--borda);
+  border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.midia-caixa h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.midia-caixa img, .midia-caixa video, .midia-caixa canvas {
+  width: 100%; border-radius: 6px; background: #000; display: block;
+}
+.midia-vazia {
+  aspect-ratio: 3 / 4; display: grid; place-items: center;
+  border: 1px dashed var(--borda); border-radius: 6px;
+  color: var(--suave); font-size: 12.5px; text-align: center; padding: 8px;
+}
+
+/* ── achados e hipóteses ────────────────────────────────────── */
+.achado {
+  border-left: 3px solid var(--amarelo); background: var(--painel2);
+  padding: 9px 12px; border-radius: 0 8px 8px 0; margin-bottom: 8px; font-size: 13.5px;
+}
+.achado.qualidade { border-left-color: var(--suave); }
+.achado b { display: block; }
+.achado .valor { font-variant-numeric: tabular-nums; color: var(--amarelo); }
+.achado.qualidade .valor { color: var(--suave); }
+.achado .criterio, .achado .conduta { font-size: 12.5px; color: var(--suave); }
+
+.hipotese {
+  background: var(--painel2); border: 1px solid var(--borda);
+  border-radius: 9px; padding: 12px; margin-bottom: 10px;
+}
+.hipotese > b { font-size: 14px; }
+.hipotese .confianca { font-size: 12px; color: var(--amarelo); }
+.hipotese p { margin: 7px 0; font-size: 13px; }
+.hipotese ul { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+.hipotese .encaminhar {
+  font-size: 12.5px; color: var(--suave); border-top: 1px solid var(--borda);
+  padding-top: 7px; margin-top: 8px;
+}
+.hipotese a { color: var(--acento); font-size: 12px; }
+
+.aviso-revisao {
+  background: color-mix(in srgb, var(--amarelo) 14%, var(--fundo));
+  border-bottom: 1px solid var(--amarelo);
+  color: var(--texto); padding: 9px 20px; font-size: 13px;
+}
+.aviso-revisao-lista {
+  list-style: none; margin: 6px 0 0; padding: 0;
+}
+.aviso-revisao-lista li { margin-top: 3px; }
+.aviso-revisao-lista a {
+  color: var(--acento); text-decoration: underline; font-size: 12.5px;
+}
+
+/* ── gráficos ───────────────────────────────────────────────── */
+.grade-graficos {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px;
+}
+.gr-caixa {
+  background: var(--painel2); border: 1px solid var(--borda);
+  border-radius: 9px; padding: 12px;
+}
+.gr-caixa h4 { margin: 0 0 2px; font-size: 13.5px; }
+.gr-caixa .gr-delta { font-size: 12.5px; margin-bottom: 6px; }
+.gr-caixa svg { width: 100%; height: auto; display: block; overflow: visible; }
+
+/* ── modal ──────────────────────────────────────────────────── */
+.modal {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .62);
+  display: grid; place-items: center; z-index: 60; padding: 20px;
+}
+/* CSS de autor sempre vence CSS do navegador, mesmo com a mesma
+   especificidade — então ".modal { display:grid }" acima derrota o
+   "[hidden] { display:none }" padrão e o modal fica visível mesmo com
+   o atributo hidden presente. Esta regra reafirma o hidden. */
+.modal[hidden] { display: none; }
+.modal-caixa {
+  background: var(--painel); border: 1px solid var(--borda); border-radius: 12px;
+  padding: 18px; max-width: 780px; width: 100%; max-height: 88vh; overflow: auto;
+  box-shadow: var(--sombra);
+}
+.modal-caixa.largo { max-width: 1080px; }
+
+/* ── toast ──────────────────────────────────────────────────── */
+.toast {
+  position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+  background: var(--painel); border: 1px solid var(--borda); color: var(--texto);
+  padding: 11px 18px; border-radius: 9px; box-shadow: var(--sombra);
+  z-index: 80; font-size: 14px; max-width: 92vw;
+}
+.toast.erro { border-color: var(--vermelho); }
+
+/* ── barra de progresso ─────────────────────────────────────── */
+.barra {
+  height: 6px; background: var(--painel2); border-radius: 4px; overflow: hidden;
+}
+.barra > i { display: block; height: 100%; background: var(--acento); transition: width .2s; }
+
+/* ── captura ────────────────────────────────────────────────── */
+.captura { position: relative; background: #000; border-radius: 9px; overflow: hidden; }
+.captura video { width: 100%; display: block; }
+.captura-guias { position: absolute; inset: 0; pointer-events: none; }
+.captura-fantasma {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; opacity: .3; pointer-events: none;
+}
+.nivel {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  background: rgba(0, 0, 0, .6); color: #fff; padding: 5px 12px;
+  border-radius: 20px; font-size: 12.5px;
+}
+.nivel.ok { background: rgba(63, 191, 127, .85); }
+
+@media (max-width: 640px) {
+  main { padding: 14px 12px 70px; }
+  .topo { padding: 10px 12px; }
+  .campos { grid-template-columns: 1fr 1fr; }
+}

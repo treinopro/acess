@@ -1,2 +1,2 @@
-AvaliaPro f84c4c1 — copiado em 2026-12-11T21:22:32.081Z
+AvaliaPro 5ca0c49 — copiado em 2026-12-11T21:40:34.876Z
 Gerado por scripts/exportar-para-academia.js. Não edite aqui: edite no AvaliaPro e exporte de novo.

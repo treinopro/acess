@@ -127,13 +127,25 @@ function criarModulo({
   // Configuração que o front precisa para montar tudo: tipos, campos,
   // protocolos, versões e estado da leitura por foto.
   router.get('/api/config', async (req, res) => {
+    // Banco criado antes de um tipo novo (ex.: "Resistência do tronco") não o
+    // aceita: o CHECK da tabela recusa. Em vez de deixar o botão aparecer e
+    // falhar ao salvar, o tipo some da lista até o banco ser migrado.
+    const tipos = descreverTipos();
+    try {
+      const t = await db.dbGet("SELECT sql FROM sqlite_master WHERE type='table' AND name='avaliacoes'");
+      if (t && t.sql) {
+        for (const nome of Object.keys(tipos)) {
+          if (!t.sql.includes("'" + nome + "'")) delete tipos[nome];
+        }
+      }
+    } catch (e) { /* sem acesso ao catálogo: mostra todos */ }
     res.json({
       modo: modoAlunos,
       // O front esconde o que o servidor não consegue guardar.
       armazenamento: midia.armazenamento,
       videoFuncional: midia.aceitaVideo,
       cadastroSomenteLeitura: alunos.somenteLeitura,
-      tipos: descreverTipos(),
+      tipos,
       protocolosAdipometria: PROTOCOLOS_ADIPOMETRIA,
       // Todos os ids de dobra, de qualquer protocolo. A tela usa para
       // saber em quais campos calcular a variação entre as duas medidas.

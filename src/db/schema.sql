@@ -798,3 +798,43 @@ CREATE TABLE IF NOT EXISTS assinaturas_mp_pagamentos (
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_assinaturas_mp_matricula ON assinaturas_mp(matricula_id, status);
+
+-- Periodização do aluno (2026-12, port do TreinoPro) — macrociclo dividido em
+-- fases (mesociclos). 100% ADITIVO: tabelas novas, nenhuma existente é alterada.
+-- "observacoes_internas" é anotação do professor e NUNCA vai pro portal do aluno.
+CREATE TABLE IF NOT EXISTS periodizacoes (
+  id TEXT PRIMARY KEY,
+  aluno_id TEXT NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL,
+  objetivo TEXT,
+  data_inicio TEXT NOT NULL,            -- YYYY-MM-DD
+  visivel_portal INTEGER NOT NULL DEFAULT 1,
+  observacoes_internas TEXT,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_periodizacoes_aluno ON periodizacoes(aluno_id);
+
+CREATE TABLE IF NOT EXISTS periodizacao_fases (
+  id TEXT PRIMARY KEY,
+  periodizacao_id TEXT NOT NULL REFERENCES periodizacoes(id) ON DELETE CASCADE,
+  ordem INTEGER NOT NULL DEFAULT 0,
+  nome TEXT NOT NULL,                   -- ex.: Adaptação, Hipertrofia, Força, Deload
+  foco TEXT,
+  semanas INTEGER NOT NULL DEFAULT 4,
+  series_repeticoes TEXT,               -- ex.: 3x12
+  intensidade TEXT                      -- ex.: moderada, RPE 7
+);
+CREATE INDEX IF NOT EXISTS idx_periodizacao_fases_per ON periodizacao_fases(periodizacao_id);
+
+-- Testes físicos de resistência do tronco (2026-12, port do TreinoPro) — tabela
+-- própria; NÃO mexe em avaliacoes_fisicas.
+CREATE TABLE IF NOT EXISTS testes_fisicos (
+  id TEXT PRIMARY KEY,
+  aluno_id TEXT NOT NULL REFERENCES alunos(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,                   -- YYYY-MM-DD
+  tipo TEXT NOT NULL,                   -- prancha | prancha_lateral_d | prancha_lateral_e | sorensen | flexao_tronco
+  segundos INTEGER NOT NULL,
+  observacao TEXT,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_testes_fisicos_aluno ON testes_fisicos(aluno_id, data);

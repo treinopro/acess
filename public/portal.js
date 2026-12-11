@@ -1548,6 +1548,7 @@ async function abrirPainelTreino() {
   ocultarPaineisHub();
   document.getElementById('painel-hub-treino').classList.remove('oculto');
   renderizarTreinosHub();
+  carregarPeriodizacaoHub();
   carregarGamificacaoHub();
 }
 
@@ -2272,3 +2273,20 @@ document.getElementById('btn-portal-cadastro-concluir').addEventListener('click'
 
 carregarConfigPublica();
 tentarAutoLoginHub();
+
+
+// Periodização (macrociclo) — só leitura; o servidor já omite as anotações internas.
+async function carregarPeriodizacaoHub() {
+  const box = document.getElementById('conteudo-periodizacao-hub');
+  box.innerHTML = '';
+  try {
+    const lista = await api(`/api/portal/periodizacao?cpf=${encodeURIComponent(cpfHubAtual)}&senha=${encodeURIComponent(senhaHubAtual)}`);
+    lista.slice(0, 1).forEach((p) => {
+      const fases = p.fases.map((f, i) => `<li><strong>${escapeHtml(f.nome)}</strong> — ${f.semanas} sem.${f.foco ? ' · ' + escapeHtml(f.foco) : ''}${f.series_repeticoes ? ' · ' + escapeHtml(f.series_repeticoes) : ''}${f.intensidade ? ' · ' + escapeHtml(f.intensidade) : ''}</li>`).join('');
+      const d = new Date(p.data_inicio + 'T12:00:00').toLocaleDateString('pt-BR');
+      box.innerHTML = `<div class="aviso-caixa" style="margin-bottom:12px"><strong>📅 ${escapeHtml(p.nome)}</strong><br>
+        <small>Início em ${d}${p.objetivo ? ' · ' + escapeHtml(p.objetivo) : ''}</small>
+        <ol style="margin:8px 0 0;padding-left:18px">${fases}</ol></div>`;
+    });
+  } catch (_) { /* sem periodização: nada a mostrar */ }
+}

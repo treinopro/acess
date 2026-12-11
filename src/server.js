@@ -59,10 +59,28 @@ const dbCru = require('./db/client');
 // `vendor/avaliapro-core/` e funciona nos dois lugares.
 let criarModuloAvaliaPro = null;
 let envolverClienteLibsql = null;
+let aplicarSchemaAvaliaPro = null;
+let avaliaProNaNuvem = false;
 try {
   ({ criarModulo: criarModuloAvaliaPro } = require('../../../avaliapro/src/module'));
   ({ envolverClienteLibsql } = require('../../../avaliapro/src/adapters/db-bridge'));
+  // Pasta local mais antiga pode não ter este arquivo: aí só não confere o schema.
+  try { ({ aplicarSchema: aplicarSchemaAvaliaPro } = require('../../../avaliapro/src/db/aplicar-schema')); } catch (e0) { /* opcional */ }
 } catch (e) {
+  // Versão online: o código do AvaliaPro vem copiado em vendor/avaliapro/
+  // (scripts/exportar-para-academia.js, no repositório do AvaliaPro). Lá as
+  // fotos ficam no banco (como no Treino Pro) e o modelo de IA vem da
+  // internet; vídeo dos testes funcionais não existe nessa versão.
+  try {
+    ({ criarModulo: criarModuloAvaliaPro } = require('../vendor/avaliapro/src/module'));
+    ({ envolverClienteLibsql } = require('../vendor/avaliapro/src/adapters/db-bridge'));
+    ({ aplicarSchema: aplicarSchemaAvaliaPro } = require('../vendor/avaliapro/src/db/aplicar-schema'));
+    avaliaProNaNuvem = true;
+  } catch (e2) {
+    criarModuloAvaliaPro = null;
+  }
+}
+if (!criarModuloAvaliaPro) {
   console.log('[server] AvaliaPro completo não encontrado ao lado do projeto — rota /avaliacoes/ (interface com ' +
     'fotos/postural/funcional) não será montada neste processo. Portal do aluno e tela de avaliação do staff ' +
     'continuam funcionando normalmente (usam vendor/avaliapro-core/, não a pasta completa).');
@@ -136,10 +154,22 @@ app.use((req, res, next) => {
 // try/catch dos requires lá em cima) — sem ela não tem HTML/JS pra
 // servir nem captura de foto/vídeo pra rodar.
 if (criarModuloAvaliaPro) {
+  // Cria no banco o que faltar do schema do AvaliaPro (só CREATE IF NOT
+  // EXISTS, nunca altera nem apaga dado). As rotas esperam isso terminar.
+  const avaliaProPronto = (aplicarSchemaAvaliaPro ? aplicarSchemaAvaliaPro(dbCru) : Promise.resolve(0))
+    .then((n) => console.log('[server] AvaliaPro: schema conferido (' + n + ' comandos).'))
+    .catch((e) => console.error('[server] AvaliaPro: falha ao conferir o schema:', e.message));
+  app.use('/avaliacoes/api', (req, res, next) => { avaliaProPronto.then(() => next()); });
+
   const avaliapro = criarModuloAvaliaPro({
     db: envolverClienteLibsql(dbCru),
     academia: envolverClienteLibsql(dbCru),
     modo: 'academia',
+    // nuvem: só banco. Recepção com o MESMO banco remoto da nuvem: misto
+    // (fotos no banco, aparecem online; vídeo segue em arquivo local).
+    // Banco local em arquivo: tudo em disco, como sempre foi.
+    armazenamento: process.env.AVALIAPRO_ARMAZENAMENTO ||
+      (avaliaProNaNuvem ? 'banco' : (/^(libsql|https?|wss?):/i.test(process.env.DATABASE_URL || '') ? 'misto' : 'disco')),
     autor: (req) => req.usuario?.id || 'academia',
   });
   // GET /avaliacoes/api/midias/:id é carregado por <img src> e <video src>

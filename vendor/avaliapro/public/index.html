@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AvaliaPro — avaliação física</title>
+<link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+
+<header class="topo">
+  <div class="topo-marca">
+    <span class="topo-logo">◐</span>
+    <div>
+      <b>AvaliaPro</b>
+      <span class="topo-sub" id="topoSub">carregando…</span>
+    </div>
+  </div>
+  <nav class="topo-nav">
+    <button class="btn-nav ativo" data-tela="avaliandos">Avaliandos</button>
+    <button class="btn-nav" data-tela="ajustes">Ajustes</button>
+  </nav>
+</header>
+
+<!-- Aviso de análises não assinadas. Fica de pé enquanto houver
+     triagem automática sem revisão do profissional — é o que separa
+     "o computador achou" de "eu conferi". -->
+<div class="aviso-revisao" id="avisoRevisao" hidden></div>
+
+<main id="app">
+  <div class="carregando">Carregando…</div>
+</main>
+
+<div class="toast" id="toast" hidden></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-caixa" id="modalCaixa"></div>
+</div>
+
+<!-- Núcleo de cálculo: os MESMOS arquivos que o Node importa nos
+     testes. Uma cópia só da matemática. -->
+<script src="core/protocol-versions.js"></script>
+<script src="core/posture.js"></script>
+<script src="core/functional.js"></script>
+<script src="core/potsi.js"></script>
+<script src="core/protocolo-fotos.js"></script>
+<script src="core/resistencia.js"></script>
+
+<script src="app/api.js"></script>
+<script src="app/ui.js"></script>
+<script src="app/graficos.js"></script>
+<script src="app/relatorio.js"></script>
+<script src="app/overlay.js"></script>
+<script src="app/mediapipe.js"></script>
+<script src="app/captura.js"></script>
+<script src="app/avaliandos.js"></script>
+<script src="app/formulario.js"></script>
+<script src="app/extracao.js"></script>
+<script src="app/comparacao.js"></script>
+<script src="app/marcacao.js"></script>
+<script src="app/editor-pontos.js"></script>
+<script src="app/postural.js"></script>
+<script src="app/funcional.js"></script>
+<script src="app/ajustes.js"></script>
+<script src="app/main.js"></script>
+
+</body>
+</html>

@@ -41,6 +41,9 @@ const webPush = require('../services/webPush.service');
 const { criarLimitador } = require('../middleware/rateLimit');
 const { normalizarCpf } = require('../utils/cpf');
 
+const periodizacao = require('../services/periodizacao.service');
+const anamnese = require('../services/anamnese.service');
+const acessoPortalLog = require('../services/acessoPortalLog.service');
 const router = express.Router();
 
 // Portal é público e sem login (prova de identidade é só o CPF — ver
@@ -104,11 +107,27 @@ router.get('/planos', async (req, res, next) => {
 // alguém trocando de IP/rede ainda conseguiria ficar tentando várias senhas
 // contra o MESMO CPF sem isso. Generoso o bastante pro uso normal (aluno
 // errando a senha uma ou duas vezes).
+// Credenciais do portal (2026-11): CPF e senha agora viajam em CABEÇALHOS (X-Portal-Cpf / X-Portal-Senha, com
+// encodeURIComponent), não mais na URL — a URL aparece nos logs do servidor, no histórico do navegador e em
+// qualquer proxy. Ainda aceita ?cpf=&senha= só por compatibilidade com telas já abertas/em cache; quando todos
+// estiverem atualizados dá para remover o "|| req.query".
+function credenciaisPortal(req, res) {
+  const lerCabecalho = (nome) => {
+    const v = req.get(nome);
+    if (!v) return undefined;
+    try { return decodeURIComponent(v); } catch { return v; }
+  };
+  // A resposta depende do cabeçalho: sem isso, um cache do navegador (mesmo aparelho, outro aluno) poderia
+  // reaproveitar a resposta de outra pessoa, já que a URL passou a ser igual para todos.
+  if (res) { res.vary('X-Portal-Cpf'); res.vary('X-Portal-Senha'); }
+  return { cpf: lerCabecalho('x-portal-cpf') ?? req.query.cpf, senha: lerCabecalho('x-portal-senha') ?? req.query.senha };
+}
+
 const limitadorSenhaPortal = criarLimitador({
   janelaMs: 15 * 60 * 1000,
   maximo: 8,
   mensagem: 'Muitas tentativas de acesso para este CPF. Aguarde alguns minutos ou procure a recepção.',
-  chavePor: (req) => `senha-portal:${req.body?.cpf || req.query?.cpf || ''}`,
+  chavePor: (req) => `senha-portal:${req.body?.cpf || (req.get('x-portal-cpf') ? decodeURIComponent(req.get('x-portal-cpf')) : '') || req.query?.cpf || ''}`,
 });
 
 // Cadastro INATIVO ou TRANCADO não vê treino no portal (2026-10-13, pedido do
@@ -141,7 +160,7 @@ async function autenticarAlunoPortal(cpf, senha) {
 // batendo com o biometria_id, senão 401.
 router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().trim().optional() }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().trim().optional() }).parse(credenciaisPortal(req, res));
     const aluno = await acessoTerminal.buscarAlunoPorCpf(cpf);
     if (!aluno) return res.status(404).json({ erro: 'CPF não encontrado. Use "Quero me cadastrar" se ainda não tem cadastro.' });
 
@@ -152,6 +171,8 @@ router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
       senhaGerada = aluno.biometria_id || await acessoTerminal.atribuirCodigoAluno(aluno.id);
       await db.execute({ sql: 'UPDATE alunos SET portal_senha_revelada = 1 WHERE id = ?', args: [aluno.id] });
       primeiroAcesso = true;
+      // Anamnese (2026-12-07): o primeiro acesso ao portal é um dos dois momentos em que ela é pedida.
+      anamnese.marcarSolicitada(aluno.id).catch((e) => console.error('[anamnese] marcarSolicitada:', e.message));
     } else if (!senha) {
       return res.status(401).json({ erro: 'Informe também sua senha de acesso.', precisa_senha: true });
     } else if (senha !== aluno.biometria_id) {
@@ -172,11 +193,13 @@ router.get('/aluno', limitadorSenhaPortal, async (req, res, next) => {
     // aluno após" (treinos.visivel_portal / treinos.data_fim, aplicados em
     // GET /treino abaixo) — ou quando o cadastro do aluno está INATIVO ou
     // TRANCADO (ver treinoOcultoParaAluno).
+    acessoPortalLog.registrarDoAluno(aluno.id, 'entrou no portal', { minutosEntre: 30 });
     res.json({
       aluno_nome: aluno.nome,
       treino_modo: aluno.treino_modo || 'nativo',
       treino_oculto: treinoOcultoParaAluno(aluno),
       tem_rosto_cadastrado: Boolean(aluno.face_descriptor),
+      google_vinculado: Boolean(aluno.google_sub),
       plano_atual: matricula.rows[0] || null,
       primeiro_acesso: primeiroAcesso,
       senha_gerada: senhaGerada,
@@ -243,7 +266,7 @@ router.post('/completar-cadastro', limitadorSenhaPortal, async (req, res, next) 
 // 'nativo' (o link do app externo já vem em GET /api/config, campo treino_app_url).
 router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
     const aluno = autenticado.aluno;
@@ -261,6 +284,12 @@ router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
             ORDER BY ordem, criado_em`,
       args: [aluno.id],
     });
+
+    // Periodização (2026-12-07): se o aluno tem um programa ativo, séries/carga/intervalo/observação chegam
+    // já na versão da FASE ATUAL (com a progressão calculada). Qualquer falha aqui NUNCA derruba o treino:
+    // cai no treino base.
+    let periodo = { resumo: null, aplicar: (ex) => ex };
+    try { periodo = await periodizacao.contextoDoAluno(aluno.id); } catch (e) { console.error('[periodizacao] portal:', e.message); }
 
     const resultado = [];
     for (const t of treinos.rows) {
@@ -282,7 +311,7 @@ router.get('/treino', limitadorSenhaPortal, async (req, res, next) => {
               FROM treino_exercicios WHERE treino_id = ? ORDER BY ordem, criado_em`,
         args: [t.id],
       });
-      resultado.push({ id: t.id, nome: t.nome, dias_semana: dias, exercicios: exercicios.rows });
+      resultado.push({ id: t.id, nome: t.nome, dias_semana: dias, periodizacao: periodo.resumo, exercicios: exercicios.rows.map((ex) => periodo.aplicar(ex)) });
     }
     res.json(resultado);
   } catch (err) {
@@ -321,6 +350,15 @@ const LIMITE_REPETICOES_SEM_AJUSTE = 13;
 // treinos.routes.js, que sempre grava por cima) — o mesmo campo, só que
 // agora com duas fontes de escrita: o aluno concluindo o exercício, e o
 // professor ajustando manualmente.
+// Métodos e cargas com mais de um valor (drop-set, tri-set, pirâmide, ex.: "20/15/10") não são sobrescritos pelo peso que o
+// aluno reporta: um número só não representa a prescrição. Nesses o peso fica só em "Aluno reportou" e no histórico.
+const METODOS_MULTI_CARGA = /drop|tri\s*-?\s*set|bi\s*-?\s*set|super\s*-?\s*set|pir[aâ]mide|rest\s*-?\s*pause|circuito/i;
+function prescricaoTemVariasCargas({ metodo, carga }) {
+  if (metodo && METODOS_MULTI_CARGA.test(String(metodo))) return true;
+  const numeros = String(carga || '').match(/\d+(?:[.,]\d+)?/g) || [];
+  return numeros.length > 1;
+}
+
 router.post('/treino/exercicio/:id/concluir', limitadorSenhaPortal, async (req, res, next) => {
   try {
     const dados = z.object({
@@ -336,7 +374,7 @@ router.post('/treino/exercicio/:id/concluir', limitadorSenhaPortal, async (req, 
     if (treinoOcultoParaAluno(aluno)) return res.status(403).json({ erro: 'Cadastro inativo ou trancado.', bloqueado: true });
 
     const dono = await db.execute({
-      sql: `SELECT te.id, t.id as treino_id FROM treino_exercicios te
+      sql: `SELECT te.id, te.metodo, te.carga, t.id as treino_id FROM treino_exercicios te
             JOIN treinos t ON t.id = te.treino_id
             WHERE te.id = ? AND t.aluno_id = ?`,
       args: [req.params.id, aluno.id],
@@ -354,7 +392,21 @@ router.post('/treino/exercicio/:id/concluir', limitadorSenhaPortal, async (req, 
     // banco — ver src/utils/data.js e o comentário de corrigirFormatoDatasAcessosAntigos em migrate.js.
     const concluidoInt = dados.concluido ? 1 : 0;
     const precisaAjuste = dados.concluido && dados.repeticoes_max != null && dados.repeticoes_max > LIMITE_REPETICOES_SEM_AJUSTE;
-    const atualizaCarga = dados.concluido && !!dados.peso_usado;
+    // Periodização (2026-12-07): exercício com regra de progressão ou carga própria por fase tem a carga calculada
+    // pelo sistema — o peso que o aluno informa fica só em "Aluno reportou"/histórico, senão desfaria a fase e a progressão.
+    let sobPeriodizacao = false;
+    if (dados.concluido && dados.peso_usado) {
+      try {
+        await periodizacao.garantirTabelas();
+        const r = await db.execute({
+          sql: `SELECT (SELECT COUNT(*) FROM treino_exercicio_progressao WHERE treino_exercicio_id = ?)
+                     + (SELECT COUNT(*) FROM treino_exercicio_fases WHERE treino_exercicio_id = ? AND carga IS NOT NULL) AS n`,
+          args: [req.params.id, req.params.id],
+        });
+        sobPeriodizacao = Number(r.rows[0].n) > 0;
+      } catch (e) { console.error('[periodizacao] concluir:', e.message); }
+    }
+    const atualizaCarga = dados.concluido && !!dados.peso_usado && !sobPeriodizacao && !prescricaoTemVariasCargas(dono.rows[0]);
     await db.execute({
       sql: `UPDATE treino_exercicios
             SET concluido = ?, concluido_em = CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END,
@@ -419,6 +471,7 @@ router.post('/treino/:id/concluir-treino', limitadorSenhaPortal, async (req, res
       args: [req.params.id],
     });
     const conquistasNovas = await gamificacao.verificarConquistas(aluno.id);
+    acessoPortalLog.registrarDoAluno(aluno.id, 'concluiu um treino');
 
     res.json({ ok: true, aluno_nome: aluno.nome, conquistas_novas: conquistasNovas });
   } catch (err) {
@@ -432,7 +485,7 @@ router.post('/treino/:id/concluir-treino', limitadorSenhaPortal, async (req, res
 // src/services/gamificacao.service.js).
 router.get('/gamificacao', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
     res.json(await gamificacao.obterResumoGamificacao(autenticado.aluno.id));
@@ -523,6 +576,7 @@ router.post('/chamar-professor', limitadorSenhaPortal, async (req, res, next) =>
     // pra "troquei de exercício e chamei de novo" (que precisa alertar).
     try {
       const resultado = await webPush.enviarParaTodoStaff({ titulo: '🙋 Chamado do aluno', corpo, url: '/index.html', tag: `chamar-professor-${chaveContexto}` });
+      acessoPortalLog.registrarDoAluno(aluno.id, dados.exercicio ? `chamou o professor (${dados.exercicio})` : 'chamou o professor', { minutosEntre: 1 });
       res.json(resultado);
     } catch (erroChamado) {
       // Falha ao avisar (VAPID não configurado, nenhum staff inscrito, etc.)
@@ -553,7 +607,7 @@ router.post('/chamar-professor', limitadorSenhaPortal, async (req, res, next) =>
 // lista vazia — não é erro, é "ainda não avaliado".
 router.get('/avaliacoes', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
     const aluno = autenticado.aluno;
@@ -562,7 +616,8 @@ router.get('/avaliacoes', limitadorSenhaPortal, async (req, res, next) => {
       sql: `SELECT id FROM avaliandos WHERE origem='academia' AND externo_id=?`,
       args: [aluno.id],
     });
-    if (!espelho.rows.length) return res.json({ avaliacoes: [] });
+    const direito = await assinaturas.direitoAvaliacao({ alunoId: aluno.id }).catch(() => ({ tem_combo: false }));
+    if (!espelho.rows.length) return res.json({ avaliacoes: [], direito });
 
     const linhas = await db.execute({
       sql: `SELECT tipo, protocolo, data, fields_json, computed_json, origem
@@ -571,6 +626,7 @@ router.get('/avaliacoes', limitadorSenhaPortal, async (req, res, next) => {
     });
 
     res.json({
+      direito,
       avaliacoes: linhas.rows.map((r) => ({
         tipo: r.tipo,
         protocolo: r.protocolo,
@@ -580,6 +636,40 @@ router.get('/avaliacoes', limitadorSenhaPortal, async (req, res, next) => {
         computed: JSON.parse(r.computed_json || '{}'),
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/portal/biblioteca?cpf=...&senha=... — biblioteca de exercícios para consulta do aluno.
+// Só quem tem matrícula com status 'ativa' (mesmo com contas em aberto: o que importa é ser aluno atual).
+// A lista é pequena (~100 linhas, ~34 KB) e muda raramente, então fica em cache de memória por 5 minutos:
+// quase nenhuma leitura nova no banco por acesso. Só campos de consulta (sem dados internos).
+let bibliotecaPortalCache = { em: 0, dados: null };
+router.get('/biblioteca', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
+    const autenticado = await autenticarAlunoPortal(cpf, senha);
+    if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
+    // Cadastro inativo, inadimplente ou trancado não vê a biblioteca, mesmo com matrícula (vale para todas as categorias).
+    const statusAluno = String(autenticado.aluno.status || 'ativo').toLowerCase();
+    if (['inativo', 'inadimplente', 'trancado'].includes(statusAluno)) {
+      return res.status(403).json({ erro: 'A biblioteca de exercícios está indisponível para o seu cadastro no momento (' + statusAluno + '). Fale com a recepção.' });
+    }
+    // Professor e colaborador veem a biblioteca mesmo sem matrícula; os demais precisam de matrícula ativa.
+    const categoriaLivre = ['professor', 'colaborador'].includes(String(autenticado.aluno.categoria || '').toLowerCase());
+    const ativa = categoriaLivre ? { rows: [1] } : await db.execute({ sql: "SELECT 1 FROM matriculas WHERE aluno_id = ? AND status = 'ativa' LIMIT 1", args: [autenticado.aluno.id] });
+    if (!ativa.rows.length) return res.status(403).json({ erro: 'A biblioteca de exercícios é exclusiva para alunos com matrícula ativa, professores e colaboradores. Fale com a recepção.' });
+    if (!bibliotecaPortalCache.dados || Date.now() - bibliotecaPortalCache.em > 5 * 60 * 1000) {
+      const r = await db.execute({
+        sql: `SELECT id, grupo_muscular, outros_grupos, nome, video_url, imagem_url, equipamento, dificuldade, musculos_secundarios, instrucoes
+              FROM exercicio_biblioteca ORDER BY grupo_muscular, nome`,
+        args: [],
+      });
+      bibliotecaPortalCache = { em: Date.now(), dados: r.rows };
+    }
+    res.set('Cache-Control', 'private, max-age=60');
+    res.json({ exercicios: bibliotecaPortalCache.dados });
   } catch (err) {
     next(err);
   }
@@ -643,6 +733,7 @@ router.post('/vincular/facial', limitadorVincularFacial, async (req, res, next) 
       mensagem: 'Primeiro cadastro de reconhecimento facial pelo portal (CPF).',
     });
 
+    acessoPortalLog.registrarDoAluno(aluno.id, 'cadastrou o rosto');
     res.json({ ok: true, aluno_nome: aluno.nome });
   } catch (err) {
     next(err);
@@ -659,9 +750,9 @@ router.post('/contas/consultar', limitadorSenhaPortal, async (req, res, next) =>
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
 
-    const resultado = await pagamentoContas.consultarContasAbertas(cpf);
+    const resultado = await pagamentoContas.consultarContasAbertas(cpf, { semCobrancaAutomaticaFutura: true });
     if (!resultado) return res.status(404).json({ erro: 'CPF não encontrado.' });
-    res.json({ aluno_id: resultado.aluno.id, aluno_nome: resultado.aluno.nome, contas: resultado.contas });
+    res.json({ aluno_id: resultado.aluno.id, aluno_nome: resultado.aluno.nome, contas: resultado.contas, proxima_cobranca_automatica: resultado.proxima_cobranca_automatica || null });
   } catch (err) {
     next(err);
   }
@@ -811,27 +902,6 @@ router.post('/cadastro', async (req, res, next) => {
     const cobrancaId = uuid();
     const descricao = `Matrícula - ${p.nome}`;
 
-    const emailTeste = process.env.MERCADOPAGO_TEST_PAYER_EMAIL;
-    const emailPagador = emailTeste || dados.email || `aluno-${dados.cpf.replace(/\D/g, '')}@academia-gestao.com`;
-    const firstNamePagador = emailTeste ? 'APRO' : undefined;
-
-    let order;
-    try {
-      order = await mercadopago.criarOrderPix({
-        descricao,
-        valorCentavos: p.valor_centavos,
-        referenciaExterna: cobrancaId,
-        email: emailPagador,
-        firstName: firstNamePagador,
-      });
-    } catch (err) {
-      // Desfaz o cadastro pra não deixar o CPF "preso" (cadastrado, mas sem
-      // nenhuma cobrança pra pagar) — a pessoa tenta de novo do zero.
-      await db.execute({ sql: 'DELETE FROM alunos WHERE id = ?', args: [alunoId] }).catch(() => {});
-      throw err;
-    }
-    const metodoPix = order.transactions?.payments?.[0]?.payment_method || {};
-
     // E-mail de boas-vindas automático (2026-07) — best-effort, nunca atrasa
     // nem quebra o cadastro/pagamento em si (ver emailBoasVindas.service.js).
     emailBoasVindas.enviarBoasVindasSeguro({ id: alunoId, nome: dados.nome, email: dados.email }).catch(() => {});
@@ -851,9 +921,9 @@ router.post('/cadastro', async (req, res, next) => {
     // verdade — ver mesmo comentário em planos.routes.js.
     const vencimentoCobranca = ehRecorrente(p.tipo) ? primeiroVencimento(hoje) : hoje;
     await db.execute({
-      sql: `INSERT INTO cobrancas (id, aluno_id, matricula_id, valor_centavos, provedor, provedor_referencia, descricao, vencimento)
-            VALUES (?, ?, ?, ?, 'mercadopago', ?, ?, ?)`,
-      args: [cobrancaId, alunoId, matriculaId, p.valor_centavos, String(order.id), descricao, vencimentoCobranca],
+      sql: `INSERT INTO cobrancas (id, aluno_id, matricula_id, valor_centavos, provedor, descricao, vencimento)
+            VALUES (?, ?, ?, ?, 'mercadopago', ?, ?)`,
+      args: [cobrancaId, alunoId, matriculaId, p.valor_centavos, descricao, vencimentoCobranca],
     });
 
     // Senha do portal (2026-07): já gera o código sequencial de uma vez
@@ -865,11 +935,11 @@ router.post('/cadastro', async (req, res, next) => {
 
     res.status(201).json({
       cobranca_id: cobrancaId,
-      qr_code_pix: metodoPix.qr_code || null,
-      qr_code_pix_imagem: metodoPix.qr_code_base64 || null,
+      matricula_id: matriculaId,
       valor_centavos: p.valor_centavos,
       aluno_nome: dados.nome,
       senha_acesso: senhaAcesso,
+      cronograma_recorrencia: assinaturas.cronogramaCobrancaAutomatica(),
     });
     } finally {
       acessoTerminal.liberarCpfDoCadastro(dados.cpf);
@@ -878,6 +948,78 @@ router.post('/cadastro', async (req, res, next) => {
     next(err);
   }
 });
+
+
+router.post('/cadastro/pix', limitadorSenhaPortal, async (req,res,next) => {
+ try {
+  const d=z.object({cpf:z.string().min(1),senha:z.string().min(1),cobranca_id:z.string().min(1)}).parse(req.body);
+  const auth=await autenticarAlunoPortal(d.cpf,d.senha); if(auth.erro)return res.status(auth.status).json({erro:auth.erro});
+  const q=await db.execute({sql:`SELECT c.*,p.nome AS plano_nome FROM cobrancas c JOIN matriculas m ON m.id=c.matricula_id JOIN planos p ON p.id=m.plano_id WHERE c.id=? AND c.aluno_id=? AND m.status='pendente'`,args:[d.cobranca_id,auth.aluno.id]});
+  const c=q.rows[0]; if(!c||c.status!=='pendente')return res.status(404).json({erro:'Matrícula pendente não encontrada.'});
+  // Escolheu Pix: cancela a tentativa de cartão que estava pendente (se houver) antes de seguir.
+  await assinaturas.cancelarPendentesDasMatriculas([c.matricula_id]).catch(()=>{});
+  // Só consulta assinaturas com o recurso ligado; se a tabela ainda não existir (migração pendente), o Pix segue normalmente.
+  let assinaturaPendente={rows:[]};
+  if(assinaturas.habilitado()){try{assinaturaPendente=await db.execute({sql:"SELECT id FROM assinaturas_mp WHERE matricula_id=? AND status IN ('pending','authorized','paused') LIMIT 1",args:[c.matricula_id]});}catch(e){if(!/no such table: assinaturas_mp/i.test(String(e.message||e)))throw e;}}
+  if(assinaturaPendente.rows[0])return res.status(409).json({erro:'Já existe uma assinatura aguardando confirmação. Conclua ou cancele a etapa no Mercado Pago antes de escolher Pix.'});
+  if(c.provedor_referencia){const o=await mercadopago.consultarOrder(c.provedor_referencia);const pm=o.transactions?.payments?.[0]?.payment_method||{};return res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:pm.qr_code||null,qr_code_pix_imagem:pm.qr_code_base64||null});}
+  const teste=process.env.MERCADOPAGO_TEST_PAYER_EMAIL;
+  const o=await mercadopago.criarOrderPix({descricao:c.descricao||`Matrícula - ${c.plano_nome}`,valorCentavos:Number(c.valor_centavos),referenciaExterna:c.id,email:teste||auth.aluno.email||`aluno-${String(auth.aluno.cpf).replace(/\\D/g,'')}@academia-gestao.com`,firstName:teste?'APRO':undefined});
+  await db.execute({sql:'UPDATE cobrancas SET provedor_referencia=? WHERE id=? AND provedor_referencia IS NULL',args:[String(o.id),c.id]});
+  const pm=o.transactions?.payments?.[0]?.payment_method||{};res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:pm.qr_code||null,qr_code_pix_imagem:pm.qr_code_base64||null});
+ }catch(e){next(e);}
+});
+router.get('/cadastro/recorrencia/planos', async (req, res, next) => {
+ try {
+  res.set('Cache-Control', 'no-store');
+  // O CPF (só dígitos) libera modalidades restritas a alunos específicos (ex.: teste); sem ele, só as públicas.
+  res.json({ opcoes: await assinaturas.listarPlanosCadastroPublicos({ cpf: credenciaisPortal(req, res).cpf }) });
+ } catch (e) { next(e); }
+});
+
+router.post('/cadastro/recorrencia', limitadorSenhaPortal, async(req,res,next)=>{
+ try{
+  const d=z.object({cpf:z.string().min(1),senha:z.string().min(1),matricula_id:z.string().min(1),modalidade:z.string().min(1).max(40),combo:z.string().max(40).optional()}).parse(req.body);
+  const auth=await autenticarAlunoPortal(d.cpf,d.senha);if(auth.erro)return res.status(auth.status).json({erro:auth.erro});
+  const m=await db.execute({sql:"SELECT id FROM matriculas WHERE id=? AND aluno_id=? AND status='pendente'",args:[d.matricula_id,auth.aluno.id]});
+  if(!m.rows[0])return res.status(404).json({erro:'Matrícula pendente não encontrada.'});
+  const c=await db.execute({sql:"SELECT id,provedor_referencia FROM cobrancas WHERE matricula_id=? AND status='pendente'",args:[d.matricula_id]});
+  if(!c.rows.length||c.rows.some(x=>x.provedor_referencia))return res.status(409).json({erro:'O Pix já foi iniciado ou a cobrança não está disponível.'});
+  res.json(await assinaturas.obterOuCriarParaNovoCadastro({alunoId:auth.aluno.id,matriculaId:d.matricula_id,modalidade:d.modalidade,combo:d.combo,baseUrl:assinaturas.baseUrlDaRequisicao(req)}));
+ }catch(e){next(e);}
+});
+
+// Troca de plano: quando a matrícula nova é ativada pelo pagamento e o aluno tinha UMA outra matrícula ativa (de outro
+// plano), a antiga é substituída: vira 'cancelada', a recorrência dela é cancelada e as contas em aberto do mês atual em
+// diante são canceladas. Contas de meses anteriores continuam (dívida real). Se o aluno tem mais de uma matrícula ativa,
+// não decide sozinho: a recepção resolve (pode ser uma segunda modalidade).
+async function substituirMatriculaAnterior(alunoId, matriculaNovaId) {
+  try {
+    const nova = (await db.execute({ sql: 'SELECT plano_id FROM matriculas WHERE id = ?', args: [matriculaNovaId] })).rows[0];
+    if (!nova) return;
+    const ativas = (await db.execute({
+      sql: `SELECT id, plano_id FROM matriculas WHERE aluno_id = ? AND status = 'ativa' AND id != ?`,
+      args: [alunoId, matriculaNovaId],
+    })).rows;
+    if (ativas.length !== 1 || ativas[0].plano_id === nova.plano_id) return;
+    const antiga = ativas[0];
+    const assinaturasAntigas = (await db.execute({
+      sql: `SELECT id FROM assinaturas_mp WHERE matricula_id = ? AND status IN ('pending', 'authorized', 'paused')`,
+      args: [antiga.id],
+    }).catch(() => ({ rows: [] }))).rows;
+    for (const a of assinaturasAntigas) {
+      try { await assinaturas.cancelar({ assinaturaId: a.id, encerrarMatricula: true }); } catch (e) { console.warn('[troca de plano] não cancelou a recorrência', a.id, e.message); }
+    }
+    const inicioDoMes = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 8) + '01';
+    await db.execute({
+      sql: `UPDATE cobrancas SET status = 'cancelado' WHERE matricula_id = ? AND status IN ('pendente', 'atrasado') AND vencimento >= ?`,
+      args: [antiga.id, inicioDoMes],
+    });
+    await db.execute({ sql: `UPDATE matriculas SET status = 'cancelada', renovacao_automatica = 0 WHERE id = ? AND status = 'ativa'`, args: [antiga.id] });
+  } catch (err) {
+    console.warn('[troca de plano] falha ao substituir a matrícula anterior:', err.message);
+  }
+}
 
 // Ativa a matrícula ligada a uma cobrança quando o pagamento é confirmado —
 // versão sem catraca, reaproveitada pelo /cadastro/status e pelo /upgrade/status.
@@ -905,8 +1047,15 @@ async function confirmarPagamentoEAtivarMatricula(cobrancaId) {
 
   if (c.status !== 'pago') return { pago: false };
 
+  // Lança o pagamento (Valor pago/Data paga no Financeiro) — antes só a cobrança era marcada como 'pago'.
+  await pagamentoContas.garantirPagamentoPixLancado(c).catch((err) => console.error('[portal] não lancei o pagamento Pix da cobrança', c.id, err.message));
+
   if (c.matricula_id) {
-    await db.execute({ sql: `UPDATE matriculas SET status = 'ativa' WHERE id = ? AND status = 'pendente'`, args: [c.matricula_id] });
+    const ativou = await db.execute({ sql: `UPDATE matriculas SET status = 'ativa' WHERE id = ? AND status = 'pendente'`, args: [c.matricula_id] });
+    if (ativou.rowsAffected > 0) {
+      await substituirMatriculaAnterior(c.aluno_id, c.matricula_id);
+      await pagamentoContas.reativarAlunoSeEmDia(c.aluno_id).catch((err) => console.error('[portal] não consegui reativar o aluno', c.aluno_id, err.message));
+    }
   }
 
   const alunoResult = await db.execute({ sql: 'SELECT * FROM alunos WHERE id = ?', args: [c.aluno_id] });
@@ -939,6 +1088,8 @@ router.post('/upgrade', limitadorSenhaPortal, async (req, res, next) => {
       cpf: z.string().min(1),
       senha: z.string().min(1),
       plano_id: z.string().min(1),
+      // escolher=true: cria a matrícula e a conta SEM gerar o Pix, para o aluno escolher entre Pix e cartão automático.
+      escolher: z.boolean().optional(),
     }).parse(req.body);
     const autenticado = await autenticarAlunoPortal(dados.cpf, dados.senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
@@ -949,11 +1100,47 @@ router.post('/upgrade', limitadorSenhaPortal, async (req, res, next) => {
     if (!p) return res.status(404).json({ erro: 'Plano não encontrado ou inativo.' });
 
     const existente = await db.execute({
-      sql: `SELECT id FROM matriculas WHERE aluno_id = ? AND plano_id = ? AND status IN ('ativa', 'pendente')`,
+      sql: `SELECT id, status FROM matriculas WHERE aluno_id = ? AND plano_id = ? AND status IN ('ativa', 'pendente')`,
       args: [aluno.id, dados.plano_id],
     });
     if (existente.rows[0]) {
+      // Pré-matrícula que o aluno deixou pela metade (sem Pix iniciado): retoma a mesma, sem duplicar.
+      if (dados.escolher && existente.rows[0].status === 'pendente') {
+        const aberta = await db.execute({
+          sql: `SELECT id, valor_centavos, vencimento, provedor_referencia FROM cobrancas WHERE matricula_id = ? AND status = 'pendente' ORDER BY criado_em DESC LIMIT 1`,
+          args: [existente.rows[0].id],
+        });
+        const c0 = aberta.rows[0];
+        if (c0 && !c0.provedor_referencia) {
+          return res.status(200).json({
+            retomada: true, matricula_id: existente.rows[0].id, cobranca_id: c0.id, valor_centavos: Number(c0.valor_centavos),
+            vencimento: c0.vencimento, aluno_nome: aluno.nome, plano_nome: p.nome, plano_tipo: p.tipo,
+          });
+        }
+      }
       return res.status(409).json({ erro: 'Você já tem uma matrícula ativa ou pendente neste plano.' });
+    }
+
+    if (dados.escolher) {
+      const hojeE = new Date().toISOString().slice(0, 10);
+      const dataFimE = p.duracao_dias ? new Date(Date.now() + p.duracao_dias * 86400000).toISOString().slice(0, 10) : null;
+      const matriculaIdE = uuid();
+      const cobrancaIdE = uuid();
+      await db.execute({
+        sql: `INSERT INTO matriculas (id, aluno_id, plano_id, data_inicio, data_fim, status, renovacao_automatica)
+              VALUES (?, ?, ?, ?, ?, 'pendente', 1)`,
+        args: [matriculaIdE, aluno.id, p.id, hojeE, dataFimE],
+      });
+      const vencimentoE = ehRecorrente(p.tipo) ? primeiroVencimento(hojeE) : hojeE;
+      await db.execute({
+        sql: `INSERT INTO cobrancas (id, aluno_id, matricula_id, valor_centavos, provedor, descricao, vencimento)
+              VALUES (?, ?, ?, ?, 'mercadopago', ?, ?)`,
+        args: [cobrancaIdE, aluno.id, matriculaIdE, p.valor_centavos, `Matrícula - ${p.nome}`, vencimentoE],
+      });
+      return res.status(201).json({
+        matricula_id: matriculaIdE, cobranca_id: cobrancaIdE, valor_centavos: Number(p.valor_centavos),
+        vencimento: vencimentoE, aluno_nome: aluno.nome, plano_nome: p.nome, plano_tipo: p.tipo,
+      });
     }
 
     const cobrancaId = uuid();
@@ -1129,7 +1316,7 @@ router.post('/push/unsubscribe', limitadorSenhaPortal, async (req, res, next) =>
 // viu há mais de 1h (ver public/portal.js).
 router.get('/banners', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
 
@@ -1158,7 +1345,7 @@ router.get('/banners', limitadorSenhaPortal, async (req, res, next) => {
 // Configurações > Demonstração em vídeo (ver config.routes.js).
 router.get('/demonstracao', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
 
@@ -1173,6 +1360,60 @@ router.get('/demonstracao', limitadorSenhaPortal, async (req, res, next) => {
   }
 });
 
+// ── Anamnese do aluno + "Meu ciclo hoje" (2026-12-07) ───────────────────────────
+// Ver src/services/anamnese.service.js. A anamnese é pedida no primeiro acesso ou depois da primeira avaliação.
+// O ciclo (fase + dor de 0 a 10) só existe para quem respondeu "sim" para endometriose: os demais recebem
+// disponivel:false e nunca veem a função.
+async function alunoDoPortal(req, res) {
+  const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
+  const autenticado = await autenticarAlunoPortal(cpf, senha);
+  if (autenticado.erro) { res.status(autenticado.status).json({ erro: autenticado.erro }); return null; }
+  return autenticado.aluno;
+}
+
+router.get('/anamnese', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const e = await anamnese.estado(aluno.id);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      pendente: e.pendente,
+      respondida: e.respondida,
+      respostas: e.respostas,
+      sexo_conhecido: e.sexo_conhecido, // 'F' | 'M' | null — vindo das avaliações; null = a anamnese pergunta
+      perguntas: anamnese.PERGUNTAS.map((p) => ({ id: p.id, secao: p.secao, tipo: p.tipo, rotulo: p.rotulo, ajuda: p.ajuda || null, detalhe: p.detalhe || null, opcoes: p.opcoes || null, obrigatoria: Boolean(p.obrigatoria), depende: p.depende || null })),
+    });
+  } catch (err) { next(err); }
+});
+
+router.put('/anamnese', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const { respostas } = z.object({ respostas: z.record(z.any()) }).parse(req.body);
+    res.json({ ok: true, ...(await anamnese.salvar(aluno.id, respostas)) });
+  } catch (err) { next(err); }
+});
+
+router.get('/ciclo', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    res.set('Cache-Control', 'no-store');
+    res.json(await anamnese.cicloDoAluno(aluno.id));
+  } catch (err) { next(err); }
+});
+
+router.post('/ciclo', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const aluno = await alunoDoPortal(req, res);
+    if (!aluno) return;
+    const { fase_id: faseId, dor } = z.object({ fase_id: z.string().optional().nullable(), dor: z.number() }).parse(req.body);
+    res.json({ ok: true, ...(await anamnese.registrarCiclo(aluno.id, { faseId, dor })) });
+  } catch (err) { next(err); }
+});
+
 // ── Pagamento automático no cartão (assinatura Mercado Pago) ────────────────
 // Recurso opcional (MERCADOPAGO_ASSINATURAS=1). O card "pague no automático" do
 // hub só aparece quando `disponivel` for true; o clique cria (ou reaproveita) a
@@ -1181,9 +1422,11 @@ const assinaturas = require('../services/assinaturas.service');
 
 router.get('/assinatura', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.query);
+    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(credenciaisPortal(req, res));
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
+    // O aluno voltou ao portal: se deixou um cartão pela metade há mais de 15 min, desfaz (conta volta ao normal).
+    await assinaturas.cancelarPendentesOciosasDoAluno(autenticado.aluno.id, 15).catch(() => {});
     res.set('Cache-Control', 'no-store');
     res.json(await assinaturas.disponibilidadeParaAluno({
       alunoId: autenticado.aluno.id,
@@ -1196,16 +1439,92 @@ router.get('/assinatura', limitadorSenhaPortal, async (req, res, next) => {
 
 router.post('/assinatura', limitadorSenhaPortal, async (req, res, next) => {
   try {
-    const { cpf, senha } = z.object({ cpf: z.string().min(1), senha: z.string().min(1) }).parse(req.body);
+    const { cpf, senha, modalidade, combo } = z.object({
+      cpf: z.string().min(1), senha: z.string().min(1),
+      modalidade: z.string().min(1).max(40),
+      combo: z.string().max(40).optional(),
+    }).parse(req.body);
     const autenticado = await autenticarAlunoPortal(cpf, senha);
     if (autenticado.erro) return res.status(autenticado.status).json({ erro: autenticado.erro });
     res.json(await assinaturas.obterOuCriarParaAluno({
       alunoId: autenticado.aluno.id,
+      modalidade,
+      combo,
       baseUrl: assinaturas.baseUrlDaRequisicao(req),
     }));
   } catch (err) {
     next(err);
   }
 });
+
+// ===== Login com Google (2026-12-09) =====
+// O portal não tem sessão: a "chave" é CPF + senha (alunos.biometria_id). O Google entra como um jeito de o aluno
+// provar quem é sem digitar a senha: depois de validar o ID token, devolvemos o CPF (e a senha, se ela já foi
+// revelada ao aluno) e o front segue o caminho normal de login. Se a senha ainda não foi revelada, devolvemos só o
+// CPF — o 1º acesso normal (GET /aluno) mostra a senha uma única vez, como sempre.
+const { verificarIdTokenGoogle } = require('../utils/googleAuth');
+const googleClientId = () => (process.env.GOOGLE_CLIENT_ID || '').trim();
+
+let colunaGoogleOk = false;
+async function garantirColunaGoogle() {
+  if (colunaGoogleOk) return;
+  try { await db.execute('ALTER TABLE alunos ADD COLUMN google_sub TEXT'); }
+  catch (e) { if (!/duplicate column/i.test(e.message || '')) throw e; }
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_alunos_google_sub ON alunos(google_sub) WHERE google_sub IS NOT NULL');
+  colunaGoogleOk = true;
+}
+
+router.get('/google-config', (req, res) => {
+  const clientId = googleClientId();
+  res.json({ ativo: Boolean(clientId), clientId: clientId || null });
+});
+
+const limitadorGoogle = criarLimitador({ janelaMs: 15 * 60 * 1000, maximo: 20, mensagem: 'Muitas tentativas. Aguarde alguns minutos.' });
+
+router.post('/google', limitadorGoogle, async (req, res, next) => {
+  try {
+    const { credential } = z.object({ credential: z.string().min(20) }).parse(req.body);
+    const g = await verificarIdTokenGoogle(credential, { clientId: googleClientId() });
+    await garantirColunaGoogle();
+
+    let aluno = (await db.execute({ sql: 'SELECT * FROM alunos WHERE google_sub = ?', args: [g.sub] })).rows[0];
+    if (!aluno) {
+      const porEmail = await db.execute({ sql: "SELECT * FROM alunos WHERE lower(trim(email)) = ? AND google_sub IS NULL LIMIT 2", args: [g.email] });
+      if (porEmail.rows.length === 1) {
+        aluno = porEmail.rows[0];
+        await db.execute({ sql: 'UPDATE alunos SET google_sub = ? WHERE id = ? AND google_sub IS NULL', args: [g.sub, aluno.id] });
+      }
+    }
+    if (!aluno) {
+      return res.status(404).json({
+        erro: 'Não encontramos um cadastro com este e-mail Google. Entre com CPF e senha e, no menu, use "Conectar minha conta Google".',
+        code: 'sem_conta',
+      });
+    }
+    acessoPortalLog.registrarDoAluno(aluno.id, 'entrou com Google');
+    res.json({ cpf: aluno.cpf, senha: aluno.portal_senha_revelada ? (aluno.biometria_id || null) : null });
+  } catch (err) { next(err); }
+});
+
+// Aluno já logado (CPF + senha) conecta a conta Google ao cadastro — serve quando o e-mail do Google é diferente
+// do e-mail cadastrado na academia.
+router.post('/google/vincular', limitadorSenhaPortal, async (req, res, next) => {
+  try {
+    const { credential } = z.object({ credential: z.string().min(20) }).parse(req.body);
+    const { cpf, senha } = credenciaisPortal(req, res);
+    const auth = await autenticarAlunoPortal(cpf || '', String(senha || '').trim());
+    if (auth.erro) return res.status(auth.status).json({ erro: auth.erro });
+    const g = await verificarIdTokenGoogle(credential, { clientId: googleClientId() });
+    await garantirColunaGoogle();
+    const uso = await db.execute({ sql: 'SELECT id FROM alunos WHERE google_sub = ? AND id <> ?', args: [g.sub, auth.aluno.id] });
+    if (uso.rows.length) return res.status(409).json({ erro: 'Esta conta Google já está conectada a outro aluno.' });
+    await db.execute({ sql: 'UPDATE alunos SET google_sub = ? WHERE id = ?', args: [g.sub, auth.aluno.id] });
+    acessoPortalLog.registrarDoAluno(auth.aluno.id, 'conectou o Google');
+    res.json({ ok: true, email: g.email });
+  } catch (err) { next(err); }
+});
+
+// Usado também pelo job de reconciliação de Pix (ver src/jobs/reconciliarPagamentosPix.js).
+router.confirmarPagamentoEAtivarMatricula = confirmarPagamentoEAtivarMatricula;
 
 module.exports = router;

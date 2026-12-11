@@ -10,6 +10,7 @@ require('dotenv').config();
 const { errorHandler } = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth.routes');
 const alunosRoutes = require('./routes/alunos.routes');
+const acessoPortalRoutes = require('./routes/acessoPortal.routes');
 const planosRoutes = require('./routes/planos.routes');
 const { router: produtosServicosRoutes } = require('./routes/produtosServicos.routes');
 const pendenciasRoutes = require('./routes/pendencias.routes');
@@ -20,6 +21,8 @@ const terminalRoutes = require('./routes/terminal.routes');
 const portalRoutes = require('./routes/portal.routes');
 const treinosRoutes = require('./routes/treinos.routes');
 const bibliotecaExerciciosRoutes = require('./routes/bibliotecaExercicios.routes');
+const periodizacaoRoutes = require('./routes/periodizacao.routes');
+const anamnesePortalRoutes = require('./routes/anamnesePortal.routes');
 const treinoTemplatesRoutes = require('./routes/treinoTemplates.routes');
 const recuperacaoRoutes = require('./routes/recuperacao.routes');
 const contasPagarRoutes = require('./routes/contasPagar.routes');
@@ -31,6 +34,8 @@ const { rodar: rodarMensagensAgendadas } = require('./jobs/mensagensAgendadas');
 const { rodar: rodarAvisoVencimento } = require('./jobs/avisoVencimento');
 const { rodar: rodarAvisoRenovacaoAvaliacao } = require('./jobs/avisoRenovacaoAvaliacao');
 const { rodar: rodarReconciliarPagamentosPix } = require('./jobs/reconciliarPagamentosPix');
+const { rodar: rodarExpirarCheckoutsRecorrencia } = require('./jobs/expirarCheckoutsRecorrencia');
+const { rodar: rodarReconciliarAssinaturas } = require('./jobs/reconciliarAssinaturas');
 const { atualizarCobrancasVencidas } = require('./services/cobrancas.service');
 const agenteGateway = require('./services/agenteGateway.service');
 const dbResiliente = require('./services/dbResiliente.service');
@@ -97,6 +102,15 @@ if (!criarModuloAvaliaPro) {
 const EXECUTAR_JOBS_AGENDADOS = String(process.env.EXECUTAR_JOBS_AGENDADOS || 'true').toLowerCase() === 'true';
 
 const app = express();
+
+// 2026-11: atrás do proxy do Northflank, SEM isto req.ip é sempre o IP do proxy — todos os limitadores de tentativa
+// por IP (cadastro, identificação, pareamento, contas...) viravam um balde único para o mundo inteiro. Defina
+// TRUST_PROXY=1 na NUVEM (um proxy na frente). No PC do totem (acesso direto pela rede local) deixe sem definir:
+// aceitar X-Forwarded-For de quem fala direto com o servidor permitiria forjar o IP. Confira em GET /health ("ip").
+if (process.env.TRUST_PROXY) {
+  const valor = process.env.TRUST_PROXY.trim();
+  app.set('trust proxy', /^\d+$/.test(valor) ? Number(valor) : valor);
+}
 app.disable('x-powered-by'); // não anuncia "Express" na resposta (mesmo efeito de helmet.hidePoweredBy)
 
 // CORS restrito: só entra em jogo se CORS_ORIGIN estiver configurado (lista
@@ -241,7 +255,7 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   },
 }));
 
-app.get('/health', (req, res) => res.json({ status: 'ok', servico: 'academia-gestao' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', servico: 'academia-gestao', ip: req.ip }));
 app.get('/assinar/:id', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, '..', 'public', 'assinar.html'));
@@ -253,6 +267,7 @@ app.use(chamarInstrutorRoutes);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/alunos', alunosRoutes);
+app.use('/api/acesso-portal', acessoPortalRoutes);
 app.use('/api/planos', planosRoutes);
 app.use('/api/produtos-servicos', produtosServicosRoutes);
 app.use('/api/pendencias', pendenciasRoutes);
@@ -262,6 +277,8 @@ app.use('/api/usuarios', usuariosRoutes);
 app.use('/api/terminal', terminalRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/treinos', treinosRoutes);
+app.use('/api/periodizacao', periodizacaoRoutes);
+app.use('/api/anamnese-portal', anamnesePortalRoutes);
 app.use('/api/biblioteca-exercicios', bibliotecaExerciciosRoutes);
 app.use('/api/treino-templates', treinoTemplatesRoutes);
 app.use('/api/config', configRoutes);
@@ -386,6 +403,28 @@ server.listen(PORT, () => {
     rodarReconciliarPagamentosPix().catch((err) => console.error('[reconciliarPagamentosPix] erro na execução inicial:', err));
     setInterval(() => {
       rodarReconciliarPagamentosPix().catch((err) => console.error('[reconciliarPagamentosPix] erro na execução agendada:', err));
+    }, 10 * 60 * 1000);
+  }
+
+  // Primeiro pagamento no cartão: quem acabou de pagar quer entrar na academia, então as assinaturas
+  // AGUARDANDO o 1º pagamento são conferidas a cada 2 min (poucas por vez, consulta leve).
+  if (EXECUTAR_JOBS_AGENDADOS) {
+    setInterval(() => {
+      rodarReconciliarAssinaturas({ somentePendentes: true }).catch((err) => console.error('[reconciliarAssinaturas] erro (pendentes):', err));
+    }, 2 * 60 * 1000);
+  }
+
+  // Reconciliação das assinaturas (rede de segurança do webhook): a cada 15 min.
+  if (EXECUTAR_JOBS_AGENDADOS) {
+    setInterval(() => {
+      rodarReconciliarAssinaturas().catch((err) => console.error('[reconciliarAssinaturas] erro:', err));
+    }, 15 * 60 * 1000);
+  }
+
+  // Checkouts de recorrência abandonados (cartão nunca cadastrado): confere a cada 10 min (portal: 60 min parado; recepção: 48 h).
+  if (EXECUTAR_JOBS_AGENDADOS) {
+    setInterval(() => {
+      rodarExpirarCheckoutsRecorrencia().catch((err) => console.error('[expirarCheckoutsRecorrencia] erro:', err));
     }, 10 * 60 * 1000);
   }
 

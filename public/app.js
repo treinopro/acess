@@ -240,6 +240,7 @@ function mostrarApp() {
   document.getElementById('tela-app').classList.remove('oculto');
   document.getElementById('usuario-nome').textContent = estado.usuario?.nome || '';
   document.getElementById('nav-usuarios').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
+  document.getElementById('nav-acesso-portal').classList.toggle('oculto', !['admin', 'recepcao'].includes(estado.usuario?.papel));
   document.getElementById('nav-config').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
   document.getElementById('nav-catraca').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
   document.getElementById('nav-recuperacao').classList.toggle('oculto', estado.usuario?.papel !== 'admin');
@@ -450,9 +451,10 @@ function carregarSecao(nome) {
   if (nome === 'contas-pagar') carregarSecaoContasPagar();
   if (nome === 'pagamento-rapido') iniciarPagamentoRapido();
   if (nome === 'usuarios') carregarUsuarios();
+  if (nome === 'acesso-portal') carregarAcessoPortal();
   if (nome === 'config') {
-    carregarConfiguracoesForm(); carregarConfigCooldown(); carregarConfigChamarProfessor(); carregarConfigDemoVideos();
-    carregarConfigBiometriaCatraca(); carregarConfigBackup(); carregarConfigOfertaAssinatura(); carregarPendenciasSincronizacao();
+    carregarAparelhosTotem(); carregarConfiguracoesForm(); carregarConfigCooldown(); carregarConfigChamarProfessor(); carregarConfigDemoVideos();
+    carregarConfigBiometriaCatraca(); carregarConfigBackup(); carregarConfigOfertaAssinatura(); carregarPlanosCadastroRecorrencia(); carregarCombosRecorrencia(); carregarPendenciasSincronizacao();
   }
   if (nome === 'recuperacao') carregarSecaoRecuperacao();
   if (nome === 'relatorios') carregarSecaoRelatorios();
@@ -975,6 +977,56 @@ document.getElementById('btn-baixar-backup').addEventListener('click', async () 
 // Guardado fora de GET/PUT /api/config (que é público) — mesmo padrão do
 // backup-config logo abaixo. Ver /api/config/cooldown-acesso em
 // src/routes/config.routes.js.
+// ---------------- Aparelhos do totem (pareamento) ----------------
+function dataHoraAparelho(s) {
+  if (!s) return '—';
+  const d = new Date(String(s).replace(' ', 'T') + 'Z');
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+async function carregarAparelhosTotem() {
+  const tbody = document.getElementById('lista-aparelhos');
+  if (!tbody) return;
+  try {
+    const { aparelhos } = await api('/api/terminal/aparelhos');
+    const ativos = aparelhos.filter((a) => !a.revogado_em);
+    tbody.innerHTML = ativos.length ? '' : '<tr><td colspan="4">Nenhum aparelho pareado ainda. Gere um código acima.</td></tr>';
+    ativos.forEach((a) => {
+      const tr = el(`<tr><td>${escapeHtml(a.nome)}</td><td>${escapeHtml(dataHoraAparelho(a.criado_em))}</td><td>${escapeHtml(dataHoraAparelho(a.ultimo_uso))}</td>
+        <td><button type="button" class="btn-secundario perigo">Revogar</button></td></tr>`);
+      tr.querySelector('button').addEventListener('click', async () => {
+        if (!window.confirm(`Revogar "${a.nome}"? Ele para de funcionar como totem até ser pareado de novo.`)) return;
+        try { await api(`/api/terminal/aparelhos/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); mostrarToast('Aparelho revogado.'); carregarAparelhosTotem(); } catch (err) { mostrarToast(err.message, true); }
+      });
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="4">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+let timerCodigoAparelho = null;
+document.getElementById('btn-aparelho-codigo')?.addEventListener('click', async () => {
+  try {
+    const nome = document.getElementById('aparelho-nome').value.trim();
+    const r = await api('/api/terminal/aparelhos/codigo', { method: 'POST', body: JSON.stringify({ nome }) });
+    const caixa = document.getElementById('aparelho-codigo-box');
+    document.getElementById('aparelho-codigo-texto').textContent = r.codigo;
+    caixa.classList.remove('oculto');
+    const fim = new Date(r.expira_em).getTime();
+    clearInterval(timerCodigoAparelho);
+    const atualizar = () => {
+      const falta = Math.max(0, Math.round((fim - Date.now()) / 1000));
+      document.getElementById('aparelho-codigo-validade').textContent = falta > 0 ? `Vale por mais ${Math.floor(falta / 60)}:${String(falta % 60).padStart(2, '0')} — uso único` : 'Expirado. Gere outro.';
+      if (falta === 0) { clearInterval(timerCodigoAparelho); carregarAparelhosTotem(); }
+    };
+    atualizar();
+    timerCodigoAparelho = setInterval(atualizar, 1000);
+    document.getElementById('aparelho-nome').value = '';
+    carregarAparelhosTotem();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
 async function carregarConfigCooldown() {
   try {
     const config = await api('/api/config/cooldown-acesso');
@@ -1126,6 +1178,164 @@ document.getElementById('cfg-backup-frequencia').addEventListener('change', atua
 // Guardado em `configuracoes.assinatura_oferta` (ver src/services/assinaturas.service.js).
 let planosRecorrentesOferta = [];
 let ofertaPadrao = null;
+
+// Modalidades, preços e descontos para novos cadastros.
+function linhaPlanoRecorrenciaCadastro(p = {}) {
+  const d = p.desconto || {};
+  const valor = (Number(p.valor_centavos || 0) / 100).toFixed(2);
+  const descontoValor = d.tipo === 'valor' ? (Number(d.valor_centavos || 0) / 100).toFixed(2) : (d.percentual || '');
+  const linha = el(`
+    <div class="form-painel plano-recorrencia-cadastro-linha" style="border:1px solid #d0d5dd;margin:10px 0;padding:14px">
+      <input type="hidden" class="prc-id" value="${escapeHtml(p.id || '')}" />
+      <div class="grid-2">
+        <div><label>Nome da modalidade</label><input class="prc-nome" maxlength="80" value="${escapeHtml(p.nome || '')}" placeholder="Ex.: Compromisso anual" required /></div>
+        <div><label>Valor mensal (R$)</label><input class="prc-valor" type="number" min="1" step="0.01" value="${valor}" required /></div>
+        <div><label>Número de cobranças (vazio = sem limite)</label><input class="prc-limite" type="number" min="1" max="120" step="1" value="${p.limite_cobrancas == null ? '' : p.limite_cobrancas}" placeholder="Sem limite" /></div>
+        <div><label>Desconto</label><div style="display:flex;gap:8px"><select class="prc-desc-tipo"><option value="percentual" ${d.tipo !== 'valor' ? 'selected' : ''}>%</option><option value="valor" ${d.tipo === 'valor' ? 'selected' : ''}>R$</option></select><input class="prc-desc-valor" type="number" min="0" step="0.01" value="${descontoValor}" placeholder="0" /></div></div>
+      </div>
+      <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <label style="display:flex;gap:6px;align-items:center"><input class="prc-ativo" type="checkbox" ${p.ativo === false ? '' : 'checked'} style="width:auto" /> Ativa (se desmarcar, ninguém enxerga — nem os liberados abaixo)</label>
+        <label style="display:flex;gap:6px;align-items:center"><input class="prc-desc-ativo" type="checkbox" ${d.ativo ? 'checked' : ''} style="width:auto" /> Aplicar desconto</label>
+        <button type="button" class="btn-secundario perigo prc-remover">Remover modalidade</button>
+      </div>
+      <div style="margin-top:12px;border-top:1px dashed #d0d5dd;padding-top:10px">
+        <label style="display:flex;gap:6px;align-items:center"><input class="prc-restrito" type="checkbox" ${p.restrito ? 'checked' : ''} style="width:auto" /> Visível só para pessoas selecionadas (modo teste — os demais alunos não enxergam)</label>
+        <div class="prc-restricao" style="${p.restrito ? '' : 'display:none;'}margin-top:8px">
+          <label>CPFs liberados (um por linha)</label>
+          <textarea class="prc-cpfs" rows="3" placeholder="000.000.000-00">${escapeHtml((p.cpfs_permitidos || []).join('\n'))}</textarea>
+          <label style="margin-top:6px">Categorias liberadas</label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap">${['professor', 'colaborador', 'bolsista', 'visitante', 'aluno'].map((c) => `<label style="display:flex;gap:4px;align-items:center"><input class="prc-cat" type="checkbox" value="${c}" ${(p.categorias_permitidas || []).includes(c) ? 'checked' : ''} style="width:auto" /> ${c}</label>`).join('')}</div>
+          <small style="color:#667085">Sem nenhum CPF/categoria marcado, ninguém além do painel vê esta modalidade (rascunho).</small>
+        </div>
+      </div>
+    </div>`);
+  linha.querySelector('.prc-remover').addEventListener('click', () => linha.remove());
+  linha.querySelector('.prc-restrito').addEventListener('change', (ev) => { linha.querySelector('.prc-restricao').style.display = ev.target.checked ? '' : 'none'; });
+  return linha;
+}
+
+// Combos (adicional mensal embutido na assinatura, ex.: avaliação física).
+function linhaComboRecorrencia(c = {}) {
+  const valor = (Number(c.adicional_centavos || 0) / 100).toFixed(2);
+  const linha = el(`
+    <div class="form-painel combo-recorrencia-linha" style="border:1px solid #d0d5dd;margin:10px 0;padding:14px">
+      <input type="hidden" class="cmb-id" value="${escapeHtml(c.id || '')}" />
+      <div class="grid-2">
+        <div><label>Nome do combo</label><input class="cmb-nome" maxlength="80" value="${escapeHtml(c.nome || '')}" placeholder="Ex.: Plano + avaliação física" required /></div>
+        <div><label>Adicional por mês (R$)</label><input class="cmb-valor" type="number" min="0" step="0.01" value="${valor}" required /></div>
+      </div>
+      <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <label style="display:flex;gap:6px;align-items:center"><input class="cmb-ativo" type="checkbox" ${c.ativo === false ? '' : 'checked'} style="width:auto" /> Ativo (aparece para novas adesões)</label>
+        <button type="button" class="btn-secundario perigo cmb-remover">Remover combo</button>
+      </div>
+      <div style="margin-top:12px;border-top:1px dashed #d0d5dd;padding-top:10px">
+        <label style="display:flex;gap:6px;align-items:center"><input class="cmb-restrito" type="checkbox" ${c.restrito ? 'checked' : ''} style="width:auto" /> Visível só para pessoas selecionadas (modo teste, os demais alunos não enxergam)</label>
+        <div class="cmb-restricao" style="${c.restrito ? '' : 'display:none;'}margin-top:8px">
+          <label>CPFs liberados (um por linha)</label>
+          <textarea class="cmb-cpfs" rows="3" placeholder="000.000.000-00">${escapeHtml((c.cpfs_permitidos || []).join('\n'))}</textarea>
+          <label style="margin-top:6px">Categorias liberadas</label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap">${['professor', 'colaborador', 'bolsista', 'visitante', 'aluno'].map((x) => `<label style="display:flex;gap:4px;align-items:center"><input class="cmb-cat" type="checkbox" value="${x}" ${(c.categorias_permitidas || []).includes(x) ? 'checked' : ''} style="width:auto" /> ${x}</label>`).join('')}</div>
+          <small style="color:#667085">Sem nenhum CPF ou categoria marcado, ninguém além do painel vê este combo (rascunho).</small>
+        </div>
+      </div>
+    </div>`);
+  linha.querySelector('.cmb-remover').addEventListener('click', () => linha.remove());
+  linha.querySelector('.cmb-restrito').addEventListener('change', (ev) => { linha.querySelector('.cmb-restricao').style.display = ev.target.checked ? '' : 'none'; });
+  return linha;
+}
+
+async function carregarCombosRecorrencia() {
+  const container = document.getElementById('lista-combos-recorrencia');
+  if (!container) return;
+  try {
+    const r = await api('/api/pagamentos/assinaturas/combos');
+    container.innerHTML = '';
+    (r.combos || []).forEach((c) => container.appendChild(linhaComboRecorrencia(c)));
+  } catch (err) { mostrarToast(err.message, true); }
+}
+
+document.getElementById('btn-adicionar-combo').addEventListener('click', () => {
+  const container = document.getElementById('lista-combos-recorrencia');
+  if (container.children.length >= 6) return mostrarToast('Limite de 6 combos atingido.', true);
+  container.appendChild(linhaComboRecorrencia());
+});
+
+document.getElementById('form-combos-recorrencia').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const usados = new Set();
+  const combos = [...document.querySelectorAll('#lista-combos-recorrencia .combo-recorrencia-linha')].map((linha, i) => {
+    const nome = linha.querySelector('.cmb-nome').value.trim();
+    const slug = nome.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || ('combo_' + (i + 1));
+    let id = linha.querySelector('.cmb-id').value || slug;
+    if (usados.has(id)) id = slug + '_' + (i + 1);
+    usados.add(id);
+    return { id, nome, adicional_centavos: Math.round(Number(linha.querySelector('.cmb-valor').value) * 100), ativo: linha.querySelector('.cmb-ativo').checked,
+      restrito: linha.querySelector('.cmb-restrito').checked,
+      cpfs_permitidos: linha.querySelector('.cmb-cpfs').value.split(/[\s,;]+/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length === 11),
+      categorias_permitidas: [...linha.querySelectorAll('.cmb-cat:checked')].map((x) => x.value) };
+  });
+  if (combos.some((c) => !c.nome || !Number.isFinite(c.adicional_centavos) || c.adicional_centavos < 0)) return mostrarToast('Informe nome e adicional mensal válido em todos os combos.', true);
+  try {
+    const r = await api('/api/pagamentos/assinaturas/combos', { method: 'PUT', body: JSON.stringify({ combos }) });
+    const container = document.getElementById('lista-combos-recorrencia');
+    container.innerHTML = '';
+    (r.combos || []).forEach((c) => container.appendChild(linhaComboRecorrencia(c)));
+    mostrarToast('Combos salvos. Valem para novas adesões; assinaturas existentes não mudam.');
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
+async function carregarPlanosCadastroRecorrencia() {
+  const container = document.getElementById('lista-planos-recorrencia-cadastro');
+  if (!container) return;
+  try {
+    const r = await api('/api/pagamentos/assinaturas/planos-cadastro');
+    container.innerHTML = '';
+    (r.planos || []).forEach(p => container.appendChild(linhaPlanoRecorrenciaCadastro(p)));
+    if (!container.children.length) container.appendChild(linhaPlanoRecorrenciaCadastro());
+  } catch (err) { mostrarToast(err.message, true); }
+}
+
+document.getElementById('btn-adicionar-plano-recorrencia').addEventListener('click', () => {
+  const container = document.getElementById('lista-planos-recorrencia-cadastro');
+  if (container.children.length >= 12) return mostrarToast('Limite de 12 modalidades atingido.', true);
+  container.appendChild(linhaPlanoRecorrenciaCadastro());
+});
+
+document.getElementById('form-planos-recorrencia-cadastro').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const linhas = [...document.querySelectorAll('#lista-planos-recorrencia-cadastro .plano-recorrencia-cadastro-linha')];
+  if (!linhas.length) return mostrarToast('Cadastre ao menos uma modalidade.', true);
+  const usados = new Set();
+  const planos = linhas.map((linha, i) => {
+    const nome = linha.querySelector('.prc-nome').value.trim();
+    const slug = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || ('modalidade_' + (i + 1));
+    let id = linha.querySelector('.prc-id').value || slug;
+    if (usados.has(id)) id = slug + '_' + (i + 1);
+    usados.add(id);
+    const valor = Number(linha.querySelector('.prc-valor').value);
+    const limiteTexto = linha.querySelector('.prc-limite').value.trim();
+    const tipo = linha.querySelector('.prc-desc-tipo').value;
+    const descValor = Number(linha.querySelector('.prc-desc-valor').value) || 0;
+    return { id, nome, valor_centavos: Math.round(valor * 100), limite_cobrancas: limiteTexto ? Number(limiteTexto) : null,
+      ativo: linha.querySelector('.prc-ativo').checked,
+      restrito: linha.querySelector('.prc-restrito').checked,
+      cpfs_permitidos: linha.querySelector('.prc-cpfs').value.split(/[\s,;]+/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length === 11),
+      categorias_permitidas: [...linha.querySelectorAll('.prc-cat:checked')].map((x) => x.value),
+      desconto: { ativo: linha.querySelector('.prc-desc-ativo').checked && descValor > 0, tipo,
+        percentual: tipo === 'percentual' ? descValor : 0, valor_centavos: tipo === 'valor' ? Math.round(descValor * 100) : 0 } };
+  });
+  if (planos.some(p => !p.nome || !Number.isFinite(p.valor_centavos) || p.valor_centavos < 100))
+    return mostrarToast('Informe nome e valor mensal válido (mínimo R$ 1,00) em todas as modalidades.', true);
+  if (planos.some(p => p.limite_cobrancas !== null && (!Number.isInteger(p.limite_cobrancas) || p.limite_cobrancas < 1 || p.limite_cobrancas > 120)))
+    return mostrarToast('O número de cobranças deve ser de 1 a 120 ou ficar vazio para sem limite.', true);
+  try {
+    const r = await api('/api/pagamentos/assinaturas/planos-cadastro', { method: 'PUT', body: JSON.stringify({ planos }) });
+    const container = document.getElementById('lista-planos-recorrencia-cadastro');
+    container.innerHTML = '';
+    (r.planos || []).forEach(p => container.appendChild(linhaPlanoRecorrenciaCadastro(p)));
+    mostrarToast('Modalidades salvas. Novos contratos usarão estes valores; assinaturas existentes não serão alteradas.');
+  } catch (err) { mostrarToast(err.message, true); }
+});
 
 function preencherFormOferta(o) {
   document.getElementById('oferta-selo').value = o.selo || '';
@@ -1953,6 +2163,7 @@ async function carregarPerfilAluno() {
     document.getElementById('anamnese-historico').value = anamnese?.historico_saude || '';
     document.getElementById('anamnese-restricoes').value = anamnese?.restricoes || '';
     document.getElementById('anamnese-observacoes').value = anamnese?.observacoes_medicas || '';
+    carregarAnamnesePortalPerfil(aluno.id);
 
     const tbodyAval = document.getElementById('lista-avaliacoes');
     tbodyAval.innerHTML = avaliacoes.length ? '' : '<tr><td colspan="4">Nenhuma avaliação registrada.</td></tr>';
@@ -1982,7 +2193,7 @@ async function carregarPerfilAluno() {
     matriculas.forEach((m) => {
       const tr = el(`
         <tr>
-          <td>${escapeHtml(m.plano_nome)}</td>
+          <td>${escapeHtml(m.plano_nome)}<br>${etiquetaRecorrencia(m.recorrencia, { detalhe: true })}</td>
           <td>${formatarDataOuDataHora(m.data_inicio)}</td>
           <td>${m.data_fim ? formatarDataOuDataHora(m.data_fim) : '—'}</td>
           <td><span class="badge ${escapeHtml(m.status)}">${escapeHtml(m.status)}</span></td>
@@ -2002,7 +2213,7 @@ async function carregarPerfilAluno() {
           } catch (err) { mostrarToast(err.message, true); }
         });
       }
-      if (assinaturaHabilitada && m.status === 'ativa' && ['mensal', 'trimestral', 'semestral', 'anual'].includes(m.plano_tipo)) {
+      if (assinaturaHabilitada && m.status === 'ativa' && m.plano_tipo === 'mensal') { // recorrência no cartão só para plano mensal
         const botaoAssinar = el('<button class="btn-assinar-cartao" type="button">💳 Assinar no cartão</button>');
         botaoAssinar.addEventListener('click', () => abrirDialogoAssinatura(m, aluno));
         tr.lastElementChild.appendChild(botaoAssinar);
@@ -2087,6 +2298,7 @@ async function atualizarLinkTreinoExterno() {
 async function carregarTreinosPerfil() {
   try {
     treinosCache = await api(`/api/treinos?aluno_id=${perfilAtualId}`);
+    await carregarPeriodizacao();
     renderizarAbasTreino();
   } catch (err) { mostrarToast(err.message, true); }
 }
@@ -2168,10 +2380,10 @@ function renderizarTreinoAtivo() {
       <tr draggable="true" data-id="${ex.id}"${precisaAjuste ? ' style="background:#fff7ed"' : ''}>
         <td class="arrastar-alca" title="Arraste para reordenar" style="cursor:grab;color:#98a2b3;user-select:none">⠿</td>
         <td>${escapeHtml(ex.exercicio)}</td>
-        <td>${escapeHtml(ex.series) || '—'}</td>
-        <td>${escapeHtml(ex.carga) || '—'}</td>
-        <td>${escapeHtml(ex.intervalo) || '—'}</td>
-        <td>${escapeHtml(ex.observacao) || '—'}</td>
+        <td>${celulaComFase(ex.series, ex.hoje && ex.hoje.series)}</td>
+        <td>${celulaComFase(ex.carga, ex.hoje && ex.hoje.carga)}</td>
+        <td>${celulaComFase(ex.intervalo, ex.hoje && ex.hoje.intervalo)}</td>
+        <td>${celulaComFase(ex.observacao, ex.hoje && ex.hoje.observacao)}</td>
         <td title="${precisaAjuste ? 'Aluno passou de 13 repetições — considere aumentar a carga.' : ''}">${reporteTexto}${precisaAjuste ? ' ⚠️' : ''}</td>
         <td>
           <button type="button" class="btn-linha" data-acao="editar">Editar</button>
@@ -2304,18 +2516,23 @@ document.getElementById('btn-excluir-treino').addEventListener('click', async ()
 // lista (ex: ao digitar na busca) pra não perder a seleção.
 let bibliotecaMultiSelecionados = new Set();
 
+// Grupo principal + grupos extras (mesmo exercício em mais de um grupamento).
+function gruposDoExercicio(ex) {
+  return [ex.grupo_muscular].concat(String(ex.outros_grupos || '').split(',')).map((g) => g.trim()).filter(Boolean);
+}
+
 function renderizarListaLibMulti(filtro) {
   const box = document.getElementById('exercicio-lib-multi');
   const termo = (filtro || '').trim().toLowerCase();
   const lista = termo
-    ? bibliotecaCache.filter((ex) => ex.nome.toLowerCase().includes(termo) || ex.grupo_muscular.toLowerCase().includes(termo))
+    ? bibliotecaCache.filter((ex) => ex.nome.toLowerCase().includes(termo) || gruposDoExercicio(ex).join(' ').toLowerCase().includes(termo))
     : bibliotecaCache;
   if (!lista.length) { box.innerHTML = '<p style="color:#667085;font-size:13px;margin:4px 0">Nenhum exercício encontrado.</p>'; return; }
   box.innerHTML = lista.map((ex) => `
     <label style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #f2f4f7">
       <input type="checkbox" class="exercicio-lib-check" value="${ex.id}" data-nome="${escapeHtml(ex.nome)}" style="width:auto" ${bibliotecaMultiSelecionados.has(ex.id) ? 'checked' : ''} />
       <span style="flex:1">${escapeHtml(ex.nome)}</span>
-      <span class="tag">${escapeHtml(ex.grupo_muscular)}</span>
+      <span class="tag">${escapeHtml(gruposDoExercicio(ex).join(' / '))}</span>
     </label>
   `).join('');
   box.querySelectorAll('.exercicio-lib-check').forEach((chk) => {
@@ -2472,6 +2689,7 @@ async function abrirFormExercicio(exercicio) {
     titulo.textContent = 'Adicionar exercício';
   }
 
+  await prepararPeriodizacaoNoExercicio(exercicio);
   document.getElementById('modal-exercicio').classList.remove('oculto');
 }
 
@@ -2511,6 +2729,7 @@ document.getElementById('form-exercicio').addEventListener('submit', async (ev) 
         video_url: videoManual,
       };
       await api(`/api/treinos/exercicios/${id}`, { method: 'PUT', body: JSON.stringify(dados) });
+      await salvarPeriodizacaoDoExercicio(id);
       mostrarToast('Exercício salvo.');
     } else {
       // Criação — um ou mais exercícios de uma vez, todos com a mesma metodologia
@@ -2620,7 +2839,7 @@ async function carregarFinanceiroPerfil() {
       const dataPago = c.data_pago_calc || (c.status === 'pago' ? c.pago_em : null);
       const tr = el(`
         <tr>
-          <td>${escapeHtml(c.descricao) || '—'}</td>
+          <td>${escapeHtml(c.descricao) || '—'}<br>${etiquetaRecorrencia(c.recorrencia)}</td>
           <td>${formatarMoeda(c.valor_centavos)}</td>
           <td>${c.vencimento ? formatarDataOuDataHora(c.vencimento) : '—'}</td>
           <td><span class="badge ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
@@ -3525,7 +3744,33 @@ const ROTULO_STATUS_ASSINATURA = {
   cancelled: 'Cancelada',
 };
 
+// Etiqueta que separa recorrência no cartão do plano normal (Pix/balcão, vencimento 10/20).
+function etiquetaRecorrencia(rec, { detalhe = false } = {}) {
+  if (!rec) return '<small style="color:#667085">Plano normal (Pix/balcão, vence dia 10/20)</small>';
+  const rotuloStatus = { pending: 'aguardando cartão', authorized: 'ativa', paused: 'pausada', completed: 'concluída' }[rec.status] || rec.status;
+  const cor = rec.status === 'authorized' ? '#065f46' : '#92400e';
+  const fundo = rec.status === 'authorized' ? '#d1fae5' : '#fef3c7';
+  const parcelas = detalhe && rec.limite_cobrancas ? ` · ${rec.cobrancas_processadas}/${rec.limite_cobrancas} cobranças` : '';
+  return `<small style="display:inline-block;background:${fundo};color:${cor};border-radius:999px;padding:2px 8px;font-weight:600">💳 Recorrência: ${escapeHtml(rec.nome)}${rec.combo_nome ? ' + ' + escapeHtml(rec.combo_nome) : ''} (${escapeHtml(rotuloStatus)})${parcelas}</small>`;
+}
+
 async function abrirDialogoAssinatura(matricula, aluno) {
+  // Modalidades ativas cadastradas em Configurações (mesmas condições do portal do aluno).
+  let modalidadesAdmin = [];
+  let combosAdmin = [];
+  try {
+    const rc = await api('/api/pagamentos/assinaturas/combos');
+    combosAdmin = (rc.combos || []).filter((c) => c.ativo);
+  } catch (e) { /* sem combos: só o plano */ }
+  const seletorCombo = (atual) => combosAdmin.length ? '<select data-campo="combo" style="flex:1 1 100%;max-width:100%"><option value="nenhum">Só o plano (sem combo)</option>' + combosAdmin.map((c) => '<option value="' + escapeHtml(c.id) + '"' + (c.id === atual ? ' selected' : '') + '>' + escapeHtml(c.nome) + ' (+' + formatarMoeda(c.adicional_centavos) + '/mês)</option>').join('') + '</select>' : '';
+  try {
+    const cfg = await api('/api/pagamentos/assinaturas/planos-cadastro');
+    modalidadesAdmin = (cfg.planos || []).filter((m) => m.ativo).map((m) => {
+      const desc = m.desconto && m.desconto.ativo ? (m.desconto.tipo === 'valor' ? Number(m.desconto.valor_centavos) : Math.round(m.valor_centavos * Number(m.desconto.percentual) / 100)) : 0;
+      const final = Math.max(100, m.valor_centavos - desc);
+      return { id: m.id, rotulo: m.nome + ' — ' + formatarMoeda(final) + '/mês' + (m.limite_cobrancas ? ' (' + m.limite_cobrancas + ' cobranças)' : ' (sem fidelidade)') };
+    });
+  } catch (e) { /* sem modalidades: cai no valor do plano */ }
   const dlg = document.createElement('dialog');
   dlg.className = 'dialogo-assinatura';
   document.body.appendChild(dlg);
@@ -3545,8 +3790,9 @@ async function abrirDialogoAssinatura(matricula, aluno) {
           ${whatsappLink ? `<a class="btn-assinar-cartao" style="text-decoration:none" target="_blank" rel="noopener" href="${escapeHtml(whatsappLink)}">Enviar por WhatsApp</a>` : ''}
           <a class="btn-linha" style="text-decoration:none" target="_blank" rel="noopener" href="${escapeHtml(ofertaUrl)}">Ver como o aluno vê</a>
         </div>` : ''}
-      <div style="display:flex;gap:8px;justify-content:space-between;margin-top:16px">
-        ${ativa ? '<button type="button" class="btn-linha perigo" data-acao="cancelar">Cancelar assinatura</button>' : '<button type="button" class="btn-assinar-cartao" data-acao="gerar">Gerar link de assinatura</button>'}
+      ${ativa && assinatura.status === 'pending' && modalidadesAdmin.length ? '<div style="margin-top:12px;border-top:1px dashed #d0d5dd;padding-top:10px"><label>Trocar a modalidade (cancela este link e gera outro):</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><select data-campo="modalidade" style="max-width:260px">' + modalidadesAdmin.map((m) => '<option value="' + escapeHtml(m.id) + '"' + (m.id === assinatura.modalidade ? ' selected' : '') + '>' + escapeHtml(m.rotulo) + '</option>').join('') + '</select>' + seletorCombo(assinatura.combo_id) + '<button type="button" class="btn-assinar-cartao" data-acao="gerar">Gerar novo link</button></div></div>' : ''}
+      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:16px">
+        ${ativa ? '<span style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn-linha perigo" data-acao="cancelar">Cancelar assinatura</button><button type="button" class="btn-linha" data-acao="sincronizar">Atualizar status</button></span>' : (modalidadesAdmin.length ? '<select data-campo="modalidade" style="flex:1 1 100%;max-width:100%">' + modalidadesAdmin.map((m) => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.rotulo) + '</option>').join('') + '</select>' + seletorCombo(null) : '') + '<button type="button" class="btn-assinar-cartao" data-acao="gerar">Gerar link de assinatura</button>'}
         <button type="button" class="btn-linha" data-acao="fechar">Fechar</button>
       </div>`;
     dlg.querySelector('[data-acao="fechar"]').addEventListener('click', fechar);
@@ -3558,16 +3804,39 @@ async function abrirDialogoAssinatura(matricula, aluno) {
     if (gerar) gerar.addEventListener('click', async () => {
       gerar.disabled = true;
       try {
-        const r = await api('/api/pagamentos/assinaturas', { method: 'POST', body: JSON.stringify({ matricula_id: matricula.id }) });
+        const r = await api('/api/pagamentos/assinaturas', { method: 'POST', body: JSON.stringify({ matricula_id: matricula.id, ...(dlg.querySelector('[data-campo="modalidade"]') ? { modalidade: dlg.querySelector('[data-campo="modalidade"]').value } : {}), ...(dlg.querySelector('[data-campo="combo"]') ? { combo: dlg.querySelector('[data-campo="combo"]').value } : {}) }) });
         desenhar({ id: r.id, status: r.status, valor_centavos: r.valor_centavos, valor_cheio_centavos: r.valor_cheio_centavos, desconto_centavos: r.desconto_centavos }, r.oferta_url, r.whatsapp_link);
       } catch (err) { mostrarToast(err.message, true); gerar.disabled = false; }
     });
+const sincronizar = dlg.querySelector('[data-acao="sincronizar"]');
+    if (sincronizar) sincronizar.addEventListener('click', async () => {
+      sincronizar.disabled = true; sincronizar.textContent = 'Consultando…';
+      try {
+        const r = await api(`/api/pagamentos/assinaturas/${assinatura.id}/sincronizar`, { method: 'POST' });
+        const vistas = (r.cobrancas_vistas || []).map((c) => `${c.status || '?'}/${c.pagamento || 'sem pagamento'}`).join(', ') || 'nenhuma';
+        const pags = (r.pagamentos_vistos || []).map((p) => `${p.status || '?'}${p.valor != null ? ' R$' + p.valor : ''}`).join(', ') || 'nenhum';
+        mostrarToast(r.baixas ? `Pagamento confirmado: ${r.baixas} cobrança(s) baixada(s).` : `Mercado Pago: assinatura ${r.status_mp || r.status}. Cobranças: ${vistas}. Pagamentos: ${pags}. Nenhuma baixa nova.`);
+        if (r.baixas) { fechar(); carregarPerfilAluno(); }
+      } catch (err) { mostrarToast(err.message, true); }
+      sincronizar.disabled = false; sincronizar.textContent = 'Atualizar status';
+    });
     const cancelar = dlg.querySelector('[data-acao="cancelar"]');
     if (cancelar) cancelar.addEventListener('click', async () => {
-      if (!confirmar(`Cancelar a assinatura automática de "${aluno.nome}"? O Mercado Pago deixa de cobrar o cartão; as contas voltam a depender do pagamento manual.`)) return;
+      let previa = null;
+      try { previa = await api(`/api/pagamentos/assinaturas/${assinatura.id}/cancelamento-previa`); } catch { /* segue sem prévia */ }
+      let isentar = false;
+      let aviso = `Cancelar a assinatura automática de "${aluno.nome}"? O Mercado Pago deixa de cobrar o cartão; as contas voltam a depender do pagamento manual.`;
+      if (previa && previa.multa_centavos > 0) {
+        aviso += `\n\nCompromisso de 12 meses: será gerada uma conta de ${formatarMoeda(previa.multa_centavos)} (devolução do desconto de ${formatarMoeda(previa.desconto_mensal_centavos)} x ${previa.meses_cobrados} mês(es)).`;
+        if (!confirmar(aviso)) return;
+        isentar = confirmar('Isentar a multa de fidelidade? OK = isentar (sem cobrar), Cancelar = cobrar a multa.');
+      } else {
+        if (previa && previa.motivo === 'arrependimento') aviso += '\n\nDentro dos 7 dias de arrependimento: sem multa.';
+        if (!confirmar(aviso)) return;
+      }
       try {
-        await api(`/api/pagamentos/assinaturas/${assinatura.id}`, { method: 'DELETE' });
-        mostrarToast('Assinatura cancelada.');
+        const rc = await api(`/api/pagamentos/assinaturas/${assinatura.id}${isentar ? '?isentar_multa=1' : ''}`, { method: 'DELETE' });
+        mostrarToast(rc && rc.multa ? `Assinatura cancelada. Conta de multa gerada: ${formatarMoeda(rc.multa.valor_centavos)}.` : 'Assinatura cancelada.');
         desenhar(null, null, null);
       } catch (err) { mostrarToast(err.message, true); }
     });
@@ -3903,6 +4172,7 @@ const ROTULO_PROXIMA_ETAPA = {
 };
 
 async function carregarPendencias() {
+  carregarAnamnesePendentes();
   try {
     const { pendencias } = await api('/api/pendencias');
     const badge = document.getElementById('pendencias-badge');
@@ -3970,9 +4240,327 @@ async function carregarPendencias() {
         btnAjustar.addEventListener('click', () => abrirPerfilAluno(p.aluno_id, 'treino'));
         acoes.appendChild(btnAjustar);
       }
+      // Pequeno "×" no canto (igual ao de limpar as caixas de busca): dispensa o aviso — ex.: aluno que saiu da
+      // academia e não tem como ser avisado. Avaliação: só vale para aquela avaliação (uma nova volta a avisar);
+      // ajuste de carga: volta só se o aluno passar de 13 repetições de novo; serviço vencido: igual a "Marcar como resolvido".
+      const dispensa = {
+        renovacao_avaliacao: { url: `/api/pendencias/avaliacao/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno fizer uma nova avaliação.' },
+        etapa_avaliacao: { url: `/api/pendencias/avaliacao/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno fizer uma nova avaliação.' },
+        ajuste_carga: { url: `/api/pendencias/ajuste-carga/${p.id}/dispensar`, texto: 'Ele some da lista e só volta se o aluno passar de 13 repetições de novo.' },
+        servico_vencido: { url: `/api/produtos-servicos/vendas/${p.id}/resolver-pendencia`, texto: 'Ele some da lista (igual a "Marcar como resolvido").' },
+      }[p.tipo];
+      if (dispensa) {
+        const btnDispensar = el('<button type="button" class="btn-dispensar-pendencia" title="Dispensar este aviso (aluno que saiu / não precisa mais)" aria-label="Dispensar aviso">&times;</button>');
+        btnDispensar.addEventListener('click', async () => {
+          if (!confirmar(`Dispensar este aviso de "${p.aluno_nome}"? ${dispensa.texto}`)) return;
+          try {
+            await api(dispensa.url, { method: 'PATCH' });
+            mostrarToast('Aviso dispensado.');
+            carregarPendencias();
+          } catch (err) { mostrarToast(err.message, true); }
+        });
+        acoes.appendChild(btnDispensar);
+      }
       container.appendChild(card);
     });
   } catch (err) { mostrarToast(err.message, true); }
+}
+
+// ---------------- Anamnese pendente: alcançar quem já é aluno (2026-12-08) ----------------
+// Alunos ativos com avaliação que ainda não responderam a anamnese do portal. Eles já veem o cartão no próximo acesso;
+// aqui a recepção pode avisar na hora, por notificação no celular ou por WhatsApp/e-mail (modelo pronto).
+let anamnesePendentes = { total: 0, com_push: 0, template_id: null, alunos: [] };
+
+async function carregarAnamnesePendentes() {
+  const card = document.getElementById('anamnese-pendentes-card');
+  try {
+    anamnesePendentes = await api('/api/anamnese-portal/pendentes');
+  } catch (err) { card.classList.add('oculto'); return; }
+  if (!anamnesePendentes.total) { card.classList.add('oculto'); return; }
+  const { total, com_push: comPush } = anamnesePendentes;
+  document.getElementById('anamnese-pendentes-resumo').textContent =
+    `${total} aluno(s) com avaliação ainda não responderam a anamnese. ${comPush} têm a notificação do celular ativada; os outros recebem pelo WhatsApp/e-mail ou quando abrirem o portal.`;
+  document.getElementById('btn-anamnese-avisar-push').disabled = comPush === 0;
+  card.classList.remove('oculto');
+  const lista = document.getElementById('anamnese-pendentes-lista');
+  lista.innerHTML = anamnesePendentes.alunos.map((a) => {
+    const aviso = a.lembrete_em ? ` · avisado ${a.lembrete_qtd}x (último: ${parseDataHoraServidor(a.lembrete_em).toLocaleDateString('pt-BR')})` : '';
+    return `<div style="padding:3px 0;border-bottom:1px solid #f2f4f7">${escapeHtml(a.nome)} <span style="color:#98a2b3">${a.tem_push ? '🔔' : '—'}${aviso}</span></div>`;
+  }).join('');
+}
+
+document.getElementById('btn-anamnese-ver-lista').addEventListener('click', () => {
+  document.getElementById('anamnese-pendentes-lista').classList.toggle('oculto');
+});
+
+document.getElementById('btn-anamnese-avisar-push').addEventListener('click', async () => {
+  const { com_push: comPush } = anamnesePendentes;
+  if (!confirmar(`Enviar a notificação "Anamnese rápida" para os alunos pendentes com notificação ativada (${comPush})? Quem já foi avisado nos últimos 3 dias não recebe de novo.`)) return;
+  const btn = document.getElementById('btn-anamnese-avisar-push');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/anamnese-portal/avisar', { method: 'POST', body: JSON.stringify({}) });
+    mostrarToast(`${r.enviados} aluno(s) avisado(s)` + (r.ja_avisados ? ` · ${r.ja_avisados} já avisados há pouco` : '') + (r.sem_push ? ` · ${r.sem_push} sem notificação (use WhatsApp)` : '') + '.');
+  } catch (err) { mostrarToast(err.message, true); }
+  carregarAnamnesePendentes();
+});
+
+document.getElementById('btn-anamnese-avisar-zap').addEventListener('click', async () => {
+  if (!anamnesePendentes.alunos.length) return;
+  anamnesePendentes.alunos.forEach((a) => recupEstado.diasCache.set(a.id, { aluno_id: a.id, nome: a.nome }));
+  try { await carregarRecupTemplates(); } catch (e) { /* o modal ainda abre; escolhe o modelo à mão */ }
+  abrirModalRecupEnviar(anamnesePendentes.alunos.map((a) => a.id), 'anamnese');
+  if (anamnesePendentes.template_id) {
+    const sel = document.getElementById('recup-enviar-template');
+    if ([...sel.options].some((o) => o.value === anamnesePendentes.template_id)) {
+      sel.value = anamnesePendentes.template_id;
+      sel.dispatchEvent(new Event('change'));
+    }
+  }
+});
+
+// ---------------- Periodização do treino (fases + progressão de carga) — 2026-12-07 ----------------
+// Programa por aluno com fases (pelo calendário ou manual); cada exercício pode ter séries/carga/intervalo/observação
+// próprios por fase e uma regra de progressão ("sobe X kg a cada N semanas"). O modelo de ciclo (Menstrual /
+// Folicular / Ovulatória / Lútea) só aparece para quem informou endometriose na anamnese do portal.
+let periodizacaoAtual = { programa: null, fases: [], atual: null, permite_ciclo: false };
+let periodizacaoFasesEdicao = [];
+
+// Valor base + o da fase de hoje (quando diferente), para a lista de exercícios mostrar o que o aluno vê hoje.
+function celulaComFase(base, hoje) {
+  const b = escapeHtml(base) || '—';
+  if (hoje == null || String(hoje) === String(base || '')) return b;
+  return `<strong title="Valor de hoje, pela fase/progressão. Valor base: ${b}">${escapeHtml(hoje)}</strong><div style="font-size:11px;color:#98a2b3">base: ${b}</div>`;
+}
+
+async function carregarPeriodizacao() {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}`);
+  } catch (err) {
+    periodizacaoAtual = { programa: null, fases: [], atual: null, permite_ciclo: false };
+  }
+  renderizarPeriodizacaoCard();
+}
+
+function renderizarPeriodizacaoCard() {
+  const { programa, fases, atual, permite_ciclo: permiteCiclo } = periodizacaoAtual;
+  const resumo = document.getElementById('periodizacao-resumo');
+  const forcar = document.getElementById('periodizacao-forcar');
+  // Modelo de ciclo: só existe para aluna com endometriose; para os demais o botão nem aparece.
+  document.getElementById('btn-periodizacao-modelo-ciclo').classList.toggle('oculto', !permiteCiclo || (programa && programa.tipo === 'ciclo'));
+  document.getElementById('btn-periodizacao-configurar').textContent = programa ? 'Editar' : 'Configurar';
+  if (!programa || !atual) {
+    resumo.textContent = permiteCiclo
+      ? 'Sem periodização ativa. Esta aluna informou endometriose: use o modelo de ciclo ou monte o seu.'
+      : `Sem periodização: o treino é sempre o mesmo. Configure fases e progressão de carga.${periodizacaoAtual.motivo_sem_ciclo ? ` Modelo de ciclo indisponível: ${periodizacaoAtual.motivo_sem_ciclo}` : ''}`;
+    forcar.classList.add('oculto');
+    return;
+  }
+  const rotuloModo = programa.modo === 'calendario' ? 'pelo calendário' : 'manual';
+  const forcada = Boolean(programa.fase_manual_id);
+  resumo.innerHTML = `<strong>${escapeHtml(programa.nome)}</strong> (${rotuloModo}${programa.tipo === 'ciclo' ? ', ciclo' : ''}) · fase atual: <strong>${escapeHtml(atual.fase.nome)}</strong>`
+    + (atual.fase.rpe_alvo ? ` · RPE ${escapeHtml(atual.fase.rpe_alvo)}` : '')
+    + (programa.modo === 'calendario' && !forcada ? ` · semana ${atual.semana_na_fase}${atual.dias_total_fase ? ` (fase de ${atual.dias_total_fase} dias)` : ''}` : '')
+    + (atual.encerrado ? ' · <em>programa encerrado</em>' : '')
+    + (atual.aguardando_inicio ? ' · <em>ainda não começou</em>' : '')
+    + (forcada ? ' · <em>fase definida manualmente</em>' : '');
+  const sel = document.getElementById('periodizacao-fase-select');
+  sel.innerHTML = fases.map((f) => `<option value="${f.id}"${f.id === atual.fase.id ? ' selected' : ''}>${escapeHtml(f.nome)}</option>`).join('');
+  forcar.classList.remove('oculto');
+  document.getElementById('btn-periodizacao-calendario').classList.toggle('oculto', !(forcada && programa.modo === 'calendario'));
+}
+
+document.getElementById('btn-periodizacao-forcar').addEventListener('click', async () => {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/fase-atual`, { method: 'POST', body: JSON.stringify({ fase_id: document.getElementById('periodizacao-fase-select').value }) });
+    mostrarToast('Fase atual definida.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('btn-periodizacao-calendario').addEventListener('click', async () => {
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/fase-atual`, { method: 'DELETE' });
+    mostrarToast('Voltou a seguir o calendário.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('btn-periodizacao-modelo-ciclo').addEventListener('click', async () => {
+  const tem = Boolean(periodizacaoAtual.programa);
+  if (tem && !confirmar('Já existe uma periodização ativa. Trocar pelo modelo de ciclo (a prescrição por fase dos exercícios atuais será perdida)?')) return;
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}/modelo-ciclo`, { method: 'POST' });
+    mostrarToast('Modelo de ciclo criado. Ajuste a prescrição de cada fase nos exercícios.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
+// O ajuste automático por fase (% de séries/carga/intervalo) existe só no programa de ciclo (endometriose).
+function periodizacaoComAjuste() {
+  const p = periodizacaoAtual && periodizacaoAtual.programa;
+  return Boolean(p && p.tipo === 'ciclo');
+}
+
+function renderizarFasesPeriodizacaoEdicao() {
+  const box = document.getElementById('per-fases');
+  box.innerHTML = '';
+  periodizacaoFasesEdicao.forEach((f, i) => {
+    const linha = el(`
+      <div style="border:1px solid #e4e7ec;border-radius:8px;padding:8px;margin-bottom:6px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:end">
+          <div style="flex:1 1 140px"><label style="font-size:12px">Nome *</label><input data-c="nome" value="${escapeHtml(f.nome)}" /></div>
+          <div style="width:100px"><label style="font-size:12px">Duração (dias)</label><input data-c="duracao_dias" type="number" min="1" value="${f.duracao_dias ?? ''}" /></div>
+          <div style="width:90px"><label style="font-size:12px">RPE alvo</label><input data-c="rpe_alvo" value="${escapeHtml(f.rpe_alvo || '')}" placeholder="7-8" /></div>
+          <button type="button" class="btn-linha" data-a="subir" title="Subir">↑</button>
+          <button type="button" class="btn-linha" data-a="descer" title="Descer">↓</button>
+          <button type="button" class="btn-linha perigo" data-a="remover" title="Remover fase">✕</button>
+        </div>
+        <label style="font-size:12px;margin-top:4px">Orientação (o aluno vê no portal)</label>
+        <input data-c="observacao" value="${escapeHtml(f.observacao || '')}" />
+        ${periodizacaoComAjuste() ? `
+        <div style="margin-top:6px;font-size:12px;color:#475467">Ajuste automático desta fase, sobre o treino normal (100 = sem mudança):</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="width:110px"><label style="font-size:12px">% das séries</label><input data-c="pct_series" type="number" min="10" max="200" value="${f.pct_series ?? 100}" /></div>
+          <div style="width:110px"><label style="font-size:12px">% da carga</label><input data-c="pct_carga" type="number" min="10" max="200" value="${f.pct_carga ?? 100}" /></div>
+          <div style="width:120px"><label style="font-size:12px">% do intervalo</label><input data-c="pct_intervalo" type="number" min="50" max="300" value="${f.pct_intervalo ?? 100}" /></div>
+        </div>` : ''}
+      </div>`);
+    linha.querySelectorAll('[data-c]').forEach((inp) => inp.addEventListener('input', () => {
+      const c = inp.dataset.c;
+      if (c === 'duracao_dias') f[c] = inp.value ? Number(inp.value) : null;
+      else if (c.startsWith('pct_')) f[c] = inp.value ? Number(inp.value) : 100;
+      else f[c] = inp.value;
+    }));
+    linha.querySelector('[data-a="subir"]').addEventListener('click', () => { if (i > 0) { [periodizacaoFasesEdicao[i - 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i - 1]]; renderizarFasesPeriodizacaoEdicao(); } });
+    linha.querySelector('[data-a="descer"]').addEventListener('click', () => { if (i < periodizacaoFasesEdicao.length - 1) { [periodizacaoFasesEdicao[i + 1], periodizacaoFasesEdicao[i]] = [periodizacaoFasesEdicao[i], periodizacaoFasesEdicao[i + 1]]; renderizarFasesPeriodizacaoEdicao(); } });
+    linha.querySelector('[data-a="remover"]').addEventListener('click', () => {
+      if (periodizacaoFasesEdicao.length <= 1) { mostrarToast('O programa precisa de pelo menos uma fase.', true); return; }
+      if (f.id && !confirmar(`Remover a fase "${f.nome}"? A prescrição dos exercícios nesta fase também é apagada.`)) return;
+      periodizacaoFasesEdicao.splice(i, 1);
+      renderizarFasesPeriodizacaoEdicao();
+    });
+    box.appendChild(linha);
+  });
+}
+
+document.getElementById('btn-periodizacao-configurar').addEventListener('click', () => {
+  const { programa, fases } = periodizacaoAtual;
+  document.getElementById('per-nome').value = programa ? programa.nome : '';
+  document.getElementById('per-modo').value = programa ? programa.modo : 'calendario';
+  document.getElementById('per-inicio').value = programa ? programa.data_inicio : new Date().toLocaleDateString('en-CA');
+  document.getElementById('per-repetir').checked = programa ? programa.repetir : false;
+  periodizacaoFasesEdicao = fases.length ? fases.map((f) => ({ ...f })) : [{ nome: '', duracao_dias: 28, rpe_alvo: '', observacao: '' }];
+  document.getElementById('btn-per-encerrar').classList.toggle('oculto', !programa);
+  renderizarFasesPeriodizacaoEdicao();
+  document.getElementById('modal-periodizacao').classList.remove('oculto');
+});
+const fecharModalPeriodizacao = () => document.getElementById('modal-periodizacao').classList.add('oculto');
+document.getElementById('btn-fechar-modal-periodizacao').addEventListener('click', fecharModalPeriodizacao);
+document.getElementById('btn-per-cancelar').addEventListener('click', fecharModalPeriodizacao);
+document.getElementById('btn-per-add-fase').addEventListener('click', () => { periodizacaoFasesEdicao.push({ nome: '', duracao_dias: 14, rpe_alvo: '', observacao: '' }); renderizarFasesPeriodizacaoEdicao(); });
+document.getElementById('btn-per-bloco').addEventListener('click', () => {
+  if (periodizacaoFasesEdicao.some((f) => f.nome) && !confirmar('Substituir as fases atuais pelo modelo de bloco clássico?')) return;
+  periodizacaoFasesEdicao = [
+    { nome: 'Adaptação', duracao_dias: 14, rpe_alvo: '6', observacao: 'Aprenda os movimentos com carga moderada.' },
+    { nome: 'Força', duracao_dias: 28, rpe_alvo: '8', observacao: 'Fase de progredir a carga.' },
+    { nome: 'Deload', duracao_dias: 7, rpe_alvo: '5', observacao: 'Semana leve para recuperar.' },
+  ];
+  if (!document.getElementById('per-nome').value) document.getElementById('per-nome').value = 'Bloco clássico';
+  renderizarFasesPeriodizacaoEdicao();
+});
+document.getElementById('btn-per-encerrar').addEventListener('click', async () => {
+  if (!confirmar('Encerrar a periodização? O treino volta a ser sempre o mesmo (a prescrição por fase fica guardada só se você recriar as mesmas fases).')) return;
+  try {
+    await api(`/api/periodizacao/aluno/${perfilAtualId}`, { method: 'DELETE' });
+    fecharModalPeriodizacao();
+    mostrarToast('Periodização encerrada.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+document.getElementById('form-periodizacao').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const fases = periodizacaoFasesEdicao.map((f) => ({
+    id: f.id || undefined, nome: String(f.nome || '').trim(), duracao_dias: f.duracao_dias || null,
+    rpe_alvo: String(f.rpe_alvo || '').trim() || null, observacao: String(f.observacao || '').trim() || null,
+    ...(periodizacaoComAjuste() ? { pct_series: Number(f.pct_series ?? 100), pct_carga: Number(f.pct_carga ?? 100), pct_intervalo: Number(f.pct_intervalo ?? 100) } : {}),
+  }));
+  if (fases.some((f) => !f.nome)) { mostrarToast('Dê um nome a todas as fases.', true); return; }
+  try {
+    periodizacaoAtual = await api(`/api/periodizacao/aluno/${perfilAtualId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        nome: document.getElementById('per-nome').value.trim(), modo: document.getElementById('per-modo').value,
+        data_inicio: document.getElementById('per-inicio').value, repetir: document.getElementById('per-repetir').checked, fases,
+      }),
+    });
+    fecharModalPeriodizacao();
+    mostrarToast('Periodização salva.');
+    carregarTreinosPerfil();
+  } catch (err) { mostrarToast(err.message, true); }
+});
+
+// --- Prescrição por fase + progressão dentro do formulário do exercício (só no modo edição) ---
+async function prepararPeriodizacaoNoExercicio(exercicio) {
+  const box = document.getElementById('exercicio-periodizacao');
+  const { programa, fases } = periodizacaoAtual;
+  if (!exercicio || !programa || !fases.length) { box.classList.add('oculto'); return; }
+  let dados = { fases: [], progressao: null };
+  try { dados = await api(`/api/periodizacao/exercicio/${exercicio.id}`); } catch (e) { /* abre vazio */ }
+  const porFase = new Map(dados.fases.map((f) => [f.fase_id, f]));
+  document.getElementById('exercicio-periodizacao-fases').innerHTML = fases.map((f) => {
+    const v = porFase.get(f.id) || {};
+    return `<div data-fase="${f.id}" style="border-top:1px solid #e4e7ec;padding:6px 0">
+      <div style="font-weight:600;font-size:13px">${escapeHtml(f.nome)}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px">
+        <input data-f="series" placeholder="Séries" value="${escapeHtml(v.series || '')}" />
+        <input data-f="carga" placeholder="Carga" value="${escapeHtml(v.carga || '')}" />
+        <input data-f="intervalo" placeholder="Intervalo" value="${escapeHtml(v.intervalo || '')}" />
+        <input data-f="observacao" placeholder="Observação" value="${escapeHtml(v.observacao || '')}" />
+      </div></div>`;
+  }).join('');
+  const p = dados.progressao;
+  document.getElementById('prog-incremento').value = p ? p.incremento : '';
+  document.getElementById('prog-unidade').value = p ? p.unidade : 'kg';
+  document.getElementById('prog-cada').value = p ? p.cada_semanas : 2;
+  document.getElementById('prog-limite').value = p && p.limite != null ? p.limite : '';
+  box.classList.remove('oculto');
+}
+
+async function salvarPeriodizacaoDoExercicio(exercicioId) {
+  const box = document.getElementById('exercicio-periodizacao');
+  if (box.classList.contains('oculto')) return;
+  const fases = [...box.querySelectorAll('[data-fase]')].map((d) => {
+    const get = (c) => d.querySelector(`[data-f="${c}"]`).value.trim() || null;
+    return { fase_id: d.dataset.fase, series: get('series'), carga: get('carga'), intervalo: get('intervalo'), observacao: get('observacao') };
+  });
+  const inc = parseFloat(document.getElementById('prog-incremento').value);
+  const lim = parseFloat(document.getElementById('prog-limite').value);
+  const progressao = Number.isFinite(inc) && inc !== 0
+    ? { incremento: inc, unidade: document.getElementById('prog-unidade').value, cada_semanas: parseInt(document.getElementById('prog-cada').value, 10) || 1, limite: Number.isFinite(lim) ? lim : null }
+    : null;
+  await api(`/api/periodizacao/exercicio/${exercicioId}`, { method: 'PUT', body: JSON.stringify({ fases, progressao }) });
+}
+
+// ---------------- Anamnese respondida pelo aluno no portal (aba Avaliações do perfil) ----------------
+async function carregarAnamnesePortalPerfil(alunoId) {
+  const bloco = document.getElementById('anamnese-portal-bloco');
+  bloco.classList.add('oculto');
+  try {
+    const r = await api(`/api/anamnese-portal/${alunoId}`);
+    if (!r.respondida) return;
+    document.getElementById('anamnese-portal-data').textContent = r.respondida_em ? `· respondida em ${parseDataHoraServidor(r.respondida_em).toLocaleDateString('pt-BR')}` : '';
+    let secao = '';
+    document.getElementById('anamnese-portal-itens').innerHTML = r.itens.map((i) => {
+      const cab = i.secao !== secao ? `<div style="font-weight:700;margin-top:8px;color:#344054">${escapeHtml(i.secao)}</div>` : '';
+      secao = i.secao;
+      return `${cab}<div><span style="color:#667085">${escapeHtml(i.pergunta)}</span> <strong>${escapeHtml(i.resposta)}</strong></div>`;
+    }).join('');
+    const cicloBox = document.getElementById('anamnese-portal-ciclo');
+    cicloBox.classList.toggle('oculto', !r.endometriose);
+    document.getElementById('anamnese-portal-ciclo-lista').innerHTML = r.registros_ciclo.length
+      ? r.registros_ciclo.map((c) => `${escapeHtml(c.data.split('-').reverse().join('/'))}: dor ${c.dor}/10${c.fase_nome ? ` · ${escapeHtml(c.fase_nome)}` : ''}`).join('<br>')
+      : 'Nenhum registro ainda.';
+    bloco.classList.remove('oculto');
+  } catch (err) { /* não é crítico */ }
 }
 
 // ---------------- TURMAS & AGENDA ----------------
@@ -4415,6 +5003,8 @@ async function carregarContas() {
     const params = new URLSearchParams();
     if (alunoId) params.set('aluno_id', alunoId);
     if (status) params.set('status', status);
+    const tipoPlano = document.getElementById('filtro-conta-tipo').value;
+    if (tipoPlano) params.set('tipo_plano', tipoPlano);
     if (busca) params.set('busca', busca);
     if (mostrarInativos) params.set('incluir_inativos', 'true');
     if (periodoDe) params.set(campoData === 'pagamento' ? 'pagamento_de' : 'vencimento_de', periodoDe);
@@ -4482,7 +5072,7 @@ async function carregarContas() {
       const tr = el(`
         <tr${riscoCancelamento ? ' style="background:#fff7ed"' : ''}>
           <td><span class="nome-clicavel" style="cursor:pointer;color:#1d4ed8;text-decoration:underline">${escapeHtml(c.aluno_nome)}</span></td>
-          <td>${escapeHtml(c.descricao) || '—'}</td>
+          <td>${escapeHtml(c.descricao) || '—'}<br>${etiquetaRecorrencia(c.recorrencia)}</td>
           <td>${formatarMoeda(c.valor_centavos)}</td>
           <td>${c.vencimento ? formatarDataOuDataHora(c.vencimento) : '—'}</td>
           <td><span class="badge ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
@@ -4525,6 +5115,7 @@ function atualizarLabelPeriodoContas() {
 
 document.getElementById('filtro-conta-aluno').addEventListener('change', carregarContas);
 document.getElementById('filtro-conta-status').addEventListener('change', carregarContas);
+document.getElementById('filtro-conta-tipo').addEventListener('change', carregarContas);
 document.getElementById('mostrar-inativos-contas').addEventListener('change', carregarContas);
 document.getElementById('conta-filtro-data-campo').addEventListener('change', (ev) => {
   localStorage.setItem('contaFiltroDataCampo', ev.target.value);
@@ -5211,6 +5802,83 @@ document.getElementById('form-cobranca').addEventListener('submit', async (ev) =
   }
 });
 
+// ---------------- ACESSO DOS ALUNOS AO PORTAL (admin e recepção) ----------------
+
+async function carregarAcessoPortal(ev, inicio = 0) {
+  const tbody = document.getElementById('lista-acesso-portal');
+  const q = new URLSearchParams();
+  const busca = document.getElementById('acesso-portal-busca').value.trim();
+  const filtro = document.getElementById('acesso-portal-filtro').value;
+  if (busca) q.set('busca', busca);
+  if (filtro) q.set('filtro', filtro);
+  if (document.getElementById('acesso-portal-inativos').checked) q.set('inativos', '1');
+  q.set('inicio', String(inicio));
+  try {
+    const { total, itens: lista } = await api(`/api/acesso-portal?${q.toString()}`);
+    if (inicio === 0) tbody.innerHTML = '';
+    document.getElementById('acesso-portal-mais')?.remove();
+    if (!total) tbody.innerHTML = '<tr><td colspan="6">Nenhum aluno encontrado.</td></tr>';
+    const mostrados = inicio + lista.length;
+    document.getElementById('acesso-portal-resumo').textContent = `Mostrando ${mostrados} de ${total} aluno(s).`;
+    lista.forEach((a) => {
+      const tr = el(`
+        <tr>
+          <td>${escapeHtml(a.nome)}<div style="font-size:12px;color:#667085">${escapeHtml(a.cpf || '')}</div></td>
+          <td>${escapeHtml(a.email) || '<span style="color:#b42318">sem e-mail</span>'}</td>
+          <td><span class="badge ${a.ja_acessou ? 'ativo' : 'inadimplente'}">${a.ja_acessou ? 'já acessou' : 'nunca acessou'}</span></td>
+          <td>${a.ultimo_acesso ? parseDataHoraServidor(a.ultimo_acesso).toLocaleString('pt-BR') : '—'}</td>
+          <td>${a.google ? '<span class="badge ativo">conectado</span>' : '—'}</td>
+          <td>
+            <button class="btn-linha" data-acao="senha">Ver senha</button>
+            ${a.ja_acessou ? '<button class="btn-linha" data-acao="refazer">Refazer 1º acesso</button>' : ''}
+            ${a.google ? '<button class="btn-linha perigo" data-acao="desconectar">Desconectar Google</button>' : ''}
+            <button class="btn-linha" data-acao="historico">Histórico</button>
+            <button class="btn-linha" data-acao="perfil">Abrir cadastro</button>
+          </td>
+        </tr>`);
+      tr.querySelector('[data-acao="senha"]').addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/acesso-portal/${a.id}/senha`, { method: 'POST' });
+          window.alert(`Senha do portal de ${a.nome}:\n\n${r.senha}\n\nO aluno entra com o CPF e esta senha.`);
+        } catch (err) { mostrarToast(err.message, true); }
+      });
+      const refazer = tr.querySelector('[data-acao="refazer"]');
+      if (refazer) refazer.addEventListener('click', async () => {
+        if (!window.confirm(`Na próxima entrada de ${a.nome}, a senha será mostrada de novo na tela. Continuar?`)) return;
+        try { await api(`/api/acesso-portal/${a.id}/refazer-primeiro-acesso`, { method: 'POST' }); mostrarToast('Pronto.'); carregarAcessoPortal(); } catch (err) { mostrarToast(err.message, true); }
+      });
+      const desconectar = tr.querySelector('[data-acao="desconectar"]');
+      if (desconectar) desconectar.addEventListener('click', async () => {
+        if (!window.confirm(`Desconectar a conta Google de ${a.nome}? Ele(a) poderá conectar outra no portal.`)) return;
+        try { await api(`/api/acesso-portal/${a.id}/google`, { method: 'DELETE' }); mostrarToast('Google desconectado.'); carregarAcessoPortal(); } catch (err) { mostrarToast(err.message, true); }
+      });
+      tr.querySelector('[data-acao="perfil"]').addEventListener('click', () => abrirPerfilAluno(a.id));
+      let linhaHist = null;
+      tr.querySelector('[data-acao="historico"]').addEventListener('click', async () => {
+        if (linhaHist) { linhaHist.remove(); linhaHist = null; return; }
+        try {
+          const d = await api(`/api/acesso-portal/${a.id}`);
+          const itens = d.historico.length
+            ? d.historico.map((h) => `<li>${parseDataHoraServidor(h.criado_em).toLocaleString('pt-BR')} — ${h.usuario_email ? escapeHtml(h.usuario_email) + ' ' : 'o aluno '}${escapeHtml(h.acao)}</li>`).join('')
+            : '<li>Nenhuma ação registrada ainda (o registro começou em 10/12/2026).</li>';
+          linhaHist = el(`<tr><td colspan="6" style="background:#f8fafc"><b>Últimas ações do aluno no portal e da equipe nesta tela</b><ul style="margin:6px 0 0 18px;font-size:13px">${itens}</ul></td></tr>`);
+          tr.after(linhaHist);
+        } catch (err) { mostrarToast(err.message, true); }
+      });
+      tbody.appendChild(tr);
+    });
+    if (mostrados < total) {
+      const mais = el('<tr id="acesso-portal-mais"><td colspan="6" style="text-align:center"><button class="btn-secundario">Carregar mais</button></td></tr>');
+      mais.querySelector('button').addEventListener('click', () => carregarAcessoPortal(null, mostrados));
+      tbody.appendChild(mais);
+    }
+  } catch (err) { mostrarToast(err.message, true); }
+}
+document.getElementById('btn-acesso-portal-buscar').addEventListener('click', carregarAcessoPortal);
+document.getElementById('acesso-portal-busca').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); carregarAcessoPortal(); } });
+document.getElementById('acesso-portal-filtro').addEventListener('change', carregarAcessoPortal);
+document.getElementById('acesso-portal-inativos').addEventListener('change', carregarAcessoPortal);
+
 // ---------------- USUÁRIOS ----------------
 
 async function carregarUsuarios() {
@@ -5606,6 +6274,8 @@ async function buscarRelatorioFinanceiro() {
     if (alunoId) params.set('aluno_id', alunoId);
     if (status) params.set('status', status);
     if (tipoPagamento) params.set('tipo_pagamento', tipoPagamento);
+    const tipoPlanoRel = document.getElementById('rel-fin-tipo-plano').value;
+    if (tipoPlanoRel) params.set('tipo_plano', tipoPlanoRel);
     if (ordenarPor) params.set('ordenar_por', ordenarPor);
     if (decrescente) params.set('decrescente', 'true');
     if (mostrarInativos) params.set('incluir_inativos', 'true');
@@ -5617,6 +6287,7 @@ async function buscarRelatorioFinanceiro() {
     if (alunoId) descricaoFiltros.push(`Aluno: ${document.getElementById('rel-fin-aluno').selectedOptions[0]?.textContent || ''}`);
     if (status) descricaoFiltros.push(`Status: ${status}`);
     if (tipoPagamento) descricaoFiltros.push(`Tipo de pagamento: ${document.getElementById('rel-fin-tipo-pagamento').selectedOptions[0]?.textContent || ''}`);
+    if (tipoPlanoRel) descricaoFiltros.push(`Tipo de plano: ${document.getElementById('rel-fin-tipo-plano').selectedOptions[0]?.textContent || ''}`);
     ultimoRelatorioFinanceiroFiltros = descricaoFiltros.join(' | ') || 'Todos os lançamentos';
 
     const tbody = document.getElementById('rel-fin-lista');
@@ -5631,7 +6302,7 @@ async function buscarRelatorioFinanceiro() {
       const trFin = el(`
         <tr>
           <td><span class="nome-clicavel" style="cursor:pointer;color:#1d4ed8;text-decoration:underline">${escapeHtml(c.aluno_nome)}</span></td>
-          <td>${escapeHtml(c.descricao) || '—'}</td>
+          <td>${escapeHtml(c.descricao) || '—'}<br>${etiquetaRecorrencia(c.recorrencia)}</td>
           <td>${formatarMoeda(c.valor_centavos)}</td>
           <td>${c.vencimento ? formatarDataOuDataHora(c.vencimento) : '—'}</td>
           <td><span class="badge ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
@@ -5651,7 +6322,7 @@ document.getElementById('btn-rel-fin-buscar').addEventListener('click', buscarRe
 document.getElementById('rel-fin-mostrar-inativos').addEventListener('change', buscarRelatorioFinanceiro);
 
 document.getElementById('btn-rel-fin-imprimir').addEventListener('click', () => {
-  const colunas = ['Aluno', 'CPF', 'Descrição', 'Plano', 'Valor', 'Vencimento', 'Status', 'Data Pago', 'Valor Pago', 'Forma Pagamento'];
+  const colunas = ['Aluno', 'CPF', 'Descrição', 'Plano', 'Valor', 'Vencimento', 'Status', 'Data Pago', 'Valor Pago', 'Forma Pagamento', 'Tipo de plano'];
   let totalValor = 0;
   let totalPago = 0;
   const linhas = ultimoRelatorioFinanceiro.map((c) => {
@@ -5665,6 +6336,7 @@ document.getElementById('btn-rel-fin-imprimir').addEventListener('click', () => 
       c.vencimento ? formatarDataOuDataHora(c.vencimento) : '—', escapeHtml(c.status),
       formatarDataOuDataHora(dataPago), valorPago > 0 ? formatarMoeda(valorPago) : '—',
       escapeHtml(c.metodo_pagamento) || '—',
+      c.recorrencia ? `Recorrência: ${escapeHtml(c.recorrencia.nome)} (${escapeHtml(c.recorrencia.status)})` : 'Normal',
     ];
   });
   imprimirRelatorioTabela({
@@ -6074,6 +6746,20 @@ document.getElementById('btn-rel-risco-cancelar-matriculas').addEventListener('c
 let acessosVivoFonte = null;
 const acessosVivoLista = []; // últimos 20, mais recente primeiro — só em memória
 
+// Quando o acesso não tem aluno (liberação rápida da recepção, pânico, digital
+// não vinculada...), mostra de onde veio em vez de um "—" mudo.
+function rotuloOrigemAcessoVivo(a) {
+  const porMetodo = {
+    admin_rapido: 'Liberação rápida (recepção)',
+    admin_panico: 'Liberação de pânico',
+    biometria_catraca: 'Digital não reconhecida',
+    facial: 'Rosto não reconhecido',
+    qrcode: 'QR code inválido',
+    admin: 'Liberação pela recepção',
+  };
+  return porMetodo[a.metodo] || (a.mensagem ? String(a.mensagem).slice(0, 40) : '—');
+}
+
 function formatarTipoAcessoVivo(a) {
   if (a.resultado === 'liberado') return '<span class="badge ativo">Liberado</span>';
   const rotulo = a.mensagem && /atraso/i.test(a.mensagem) ? 'Vencido' : 'Negado';
@@ -6105,6 +6791,30 @@ async function liberarAcessoNegadoPelaRecepcao(a) {
   } catch (err) { mostrarToast(err.message, true); }
 }
 
+// Foto pequena do aluno na janela "Acessos ao vivo": busca uma vez por aluno e guarda na memória do navegador.
+const fotosAcessosVivo = new Map(); // aluno_id -> dataURL | '' (sem foto)
+function avatarAcessoVivoHtml(a) {
+  const inicial = escapeHtml(String(a.aluno_nome || '?').trim().charAt(0).toUpperCase() || '?');
+  const base = 'width:34px;height:34px;border-radius:50%;flex:0 0 34px;';
+  if (!a.aluno_id) return `<span style="${base}background:#e5e7eb"></span>`;
+  const foto = fotosAcessosVivo.get(a.aluno_id);
+  if (foto) return `<img src="${escapeHtml(foto)}" alt="" style="${base}object-fit:cover" />`;
+  return `<span data-avatar-aluno="${escapeHtml(a.aluno_id)}" style="${base}background:#cbd5e1;color:#334155;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:14px">${inicial}</span>`;
+}
+async function carregarFotosAcessosVivo() {
+  const faltam = [...new Set(acessosVivoLista.map((a) => a.aluno_id).filter((id) => id && !fotosAcessosVivo.has(id)))];
+  if (!faltam.length) return;
+  faltam.forEach((id) => fotosAcessosVivo.set(id, ''));
+  let mudou = false;
+  await Promise.all(faltam.map(async (id) => {
+    try {
+      const r = await api(`/api/alunos/${encodeURIComponent(id)}/foto`);
+      if (r && r.foto_url) { fotosAcessosVivo.set(id, r.foto_url); mudou = true; }
+    } catch { /* sem foto: fica a inicial */ }
+  }));
+  if (mudou) renderizarAcessosVivo();
+}
+
 function renderizarAcessosVivo() {
   const tbody = document.getElementById('lista-acessos-vivo');
   if (!tbody) return;
@@ -6112,11 +6822,11 @@ function renderizarAcessosVivo() {
   acessosVivoLista.forEach((a) => {
     const nomeCel = a.aluno_id
       ? `<span class="nome-clicavel" style="cursor:pointer;color:#1d4ed8;text-decoration:underline">${escapeHtml(a.aluno_nome)}</span>`
-      : (escapeHtml(a.aluno_nome) || '—');
+      : (escapeHtml(a.aluno_nome) || `<span style="color:#667085">${escapeHtml(rotuloOrigemAcessoVivo(a))}</span>`);
     const tr = el(`
       <tr>
         <td>${new Date(a.em).toLocaleTimeString('pt-BR')}</td>
-        <td>${nomeCel}</td>
+        <td><span style="display:flex;align-items:center;gap:8px">${avatarAcessoVivoHtml(a)}${nomeCel}</span></td>
         <td>${formatarTipoAcessoVivo(a)}</td>
       </tr>
     `);
@@ -6124,13 +6834,30 @@ function renderizarAcessosVivo() {
     tr.querySelector('.negado-liberar')?.addEventListener('click', () => liberarAcessoNegadoPelaRecepcao(a));
     tbody.appendChild(tr);
   });
+  carregarFotosAcessosVivo();
 }
 
-function iniciarEscutaAcessosVivo() {
-  if (acessosVivoFonte || !estado.token) return;
+// 2026-11: a conexão ao vivo NÃO leva mais o token de login na URL (aparecia nos logs do servidor). O painel pede um
+// código de uso único (30 s) por POST autenticado e abre o stream com ele. Como o código só vale uma vez, a
+// reconexão automática nativa do EventSource (que reusaria a mesma URL) não serve: a cada erro/queda fechamos e
+// pedimos um código novo.
+let acessosVivoQuer = false;
+let acessosVivoTimerReconexao = null;
+
+async function abrirStreamAcessosVivo() {
+  if (!acessosVivoQuer || acessosVivoFonte) return;
+  let ticket;
   try {
-    acessosVivoFonte = new EventSource(`/api/terminal/admin/eventos/stream?token=${encodeURIComponent(estado.token)}`);
-    acessosVivoFonte.addEventListener('acesso', (evento) => {
+    ticket = (await api('/api/terminal/admin/eventos/ticket', { method: 'POST' })).ticket;
+  } catch {
+    agendarReconexaoAcessosVivo();
+    return;
+  }
+  if (!acessosVivoQuer || acessosVivoFonte) return; // fechou a janela enquanto o código vinha
+  try {
+    const fonte = new EventSource(`/api/terminal/admin/eventos/stream?ticket=${encodeURIComponent(ticket)}`);
+    acessosVivoFonte = fonte;
+    fonte.addEventListener('acesso', (evento) => {
       let dados = {};
       try { dados = JSON.parse(evento.data); } catch { return; }
       acessosVivoLista.unshift({
@@ -6139,18 +6866,39 @@ function iniciarEscutaAcessosVivo() {
         mensagem: dados.mensagem,
         aluno_nome: dados.alunoNome,
         aluno_id: dados.alunoId || null,
+        metodo: dados.metodo || null,
       });
       if (acessosVivoLista.length > 20) acessosVivoLista.length = 20;
       renderizarAcessosVivo();
     });
-    // Sem handler de erro customizado de propósito — o EventSource reconecta
-    // sozinho (comportamento nativo do navegador) se a conexão cair.
+    fonte.addEventListener('error', () => {
+      if (acessosVivoFonte !== fonte) return;
+      fonte.close();
+      acessosVivoFonte = null;
+      agendarReconexaoAcessosVivo();
+    });
   } catch {
-    // Best-effort: se falhar ao abrir, a janela só fica sem eventos novos.
+    agendarReconexaoAcessosVivo();
   }
 }
 
+function agendarReconexaoAcessosVivo() {
+  if (!acessosVivoQuer || acessosVivoTimerReconexao) return;
+  acessosVivoTimerReconexao = setTimeout(() => {
+    acessosVivoTimerReconexao = null;
+    abrirStreamAcessosVivo();
+  }, 3000);
+}
+
+function iniciarEscutaAcessosVivo() {
+  if (acessosVivoQuer || !estado.token) return;
+  acessosVivoQuer = true;
+  abrirStreamAcessosVivo();
+}
+
 function pararEscutaAcessosVivo() {
+  acessosVivoQuer = false;
+  if (acessosVivoTimerReconexao) { clearTimeout(acessosVivoTimerReconexao); acessosVivoTimerReconexao = null; }
   if (acessosVivoFonte) {
     acessosVivoFonte.close();
     acessosVivoFonte = null;
@@ -7468,6 +8216,10 @@ async function garantirBibliotecaCarregada(forcarRecarga = false) {
 })();
 
 let libFiltroGrupo = 'todos';
+let libBusca = '';
+// Sem acento e sem diferença de maiúsculas: "triceps" acha "Tríceps".
+function normalizarBuscaLib(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+document.getElementById('lib-busca')?.addEventListener('input', (e) => { libBusca = e.target.value; renderizarGridBiblioteca(); });
 
 async function carregarSecaoBiblioteca() {
   await garantirBibliotecaCarregada(true); // recarrega sempre ao abrir a seção — pode ter mudado noutra aba
@@ -7486,6 +8238,17 @@ function renderizarFiltroGruposLib() {
   });
 }
 
+// Miniatura: a imagem cadastrada; se for capa do YouTube de OUTRO vídeo (o antigo) ou não houver imagem, a capa do vídeo atual.
+function miniaturaBibliotecaAdmin(ex) {
+  const m = String(ex.video_url || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{6,})/);
+  const idVideo = m && m[1];
+  if (ex.imagem_url) {
+    const antiga = String(ex.imagem_url).match(/(?:ytimg\.com|img\.youtube\.com)\/vi(?:_webp)?\/([A-Za-z0-9_-]{6,})\//);
+    if (!(antiga && idVideo && antiga[1] !== idVideo)) return ex.imagem_url;
+  }
+  return idVideo ? `https://i.ytimg.com/vi/${idVideo}/mqdefault.jpg` : '';
+}
+
 function libItemHtml(ex) {
   const diffMap = { iniciante: '🟢 Iniciante', intermediario: '🟡 Intermediário', avancado: '🔴 Avançado' };
   let chips = '';
@@ -7494,9 +8257,9 @@ function libItemHtml(ex) {
   const videoTarget = `libVideo_${ex.id}`;
   return `
     <div class="lib-item">
-      ${ex.imagem_url ? `<img src="${escapeHtml(ex.imagem_url)}" loading="lazy" style="width:100%;border-radius:8px;max-height:120px;object-fit:cover">` : ''}
+      ${miniaturaBibliotecaAdmin(ex) ? `<div class="lib-thumb"${ex.video_url ? ' data-thumb-video role="button" aria-label="Ver execução"' : ''}><img src="${escapeHtml(miniaturaBibliotecaAdmin(ex))}" alt="" loading="lazy">${ex.video_url ? '<span class="lib-play"><span>&#9654;</span></span>' : ''}</div>` : ''}
       <div class="name">${escapeHtml(ex.nome)}</div>
-      <div class="meta">${escapeHtml(ex.grupo_muscular)}${chips}</div>
+      <div class="meta">${escapeHtml(gruposDoExercicio(ex).join(' / '))}${chips}</div>
       ${ex.video_url ? `<button type="button" class="btn-secundario btn-lib-video" data-video="${escapeHtml(ex.video_url)}" data-target="${videoTarget}" style="margin-top:6px">▶ Ver execução</button><div id="${videoTarget}"></div>` : ''}
       ${ex.instrucoes ? `<div style="font-size:12.5px;color:#667085;margin-top:6px">${escapeHtml(ex.instrucoes)}</div>` : ''}
       <div class="form-acoes" style="margin-top:8px">
@@ -7509,10 +8272,19 @@ function libItemHtml(ex) {
 
 function renderizarGridBiblioteca() {
   const grid = document.getElementById('lib-grid');
-  const lista = libFiltroGrupo === 'todos' ? bibliotecaCache : bibliotecaCache.filter((e) => e.grupo_muscular === libFiltroGrupo);
+  const termos = normalizarBuscaLib(libBusca).split(/\s+/).filter(Boolean);
+  const doGrupo = bibliotecaCache.filter((e) => libFiltroGrupo === 'todos' || gruposDoExercicio(e).includes(libFiltroGrupo));
+  // Busca tolerante a pronúncia ("tri ceps", "esmite", "lec pres"); sem o arquivo, cai na busca simples por trechos.
+  const lista = window.BuscaFonetica
+    ? window.BuscaFonetica.filtrar(doGrupo, libBusca, (e) => `${e.nome} ${gruposDoExercicio(e).join(' ')}`)
+    : doGrupo.filter((e) => { const alvo = normalizarBuscaLib(`${e.nome} ${gruposDoExercicio(e).join(' ')}`); return termos.every((t) => alvo.includes(t)); });
+  const contagem = document.getElementById('lib-contagem');
+  if (contagem) contagem.textContent = `${lista.length} de ${bibliotecaCache.length} exercícios`;
   if (!lista.length) { grid.innerHTML = '<p style="color:#667085;font-size:13px">Nenhum exercício encontrado.</p>'; return; }
   grid.innerHTML = lista.map(libItemHtml).join('');
 
+  // Tocar na miniatura abre/fecha o vídeo, usando o mesmo botão "Ver execução" do cartão.
+  grid.querySelectorAll('[data-thumb-video]').forEach((th) => th.addEventListener('click', () => th.closest('.lib-item')?.querySelector('.btn-lib-video')?.click()));
   grid.querySelectorAll('.btn-lib-video').forEach((btn) => {
     btn.addEventListener('click', () => {
       const alvo = document.getElementById(btn.dataset.target);
@@ -7535,11 +8307,28 @@ function renderizarGridBiblioteca() {
   });
 }
 
+// Caixinhas "Também aparece em": o exercício aparece em todos os grupos marcados (além do principal).
+function renderizarGruposExtrasLib(marcados) {
+  const box = document.getElementById('lib-grupos-extras');
+  if (!box) return;
+  const principal = document.getElementById('lib-grupo').value;
+  box.innerHTML = GRUPOS_MUSCULARES.filter((g) => g !== principal).map((g) =>
+    `<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 10px 2px 0;font-weight:normal"><input type="checkbox" class="lib-extra" value="${g}" style="width:auto" ${marcados.includes(g) ? 'checked' : ''}/> ${g}</label>`).join('');
+}
+function lerGruposExtrasLib() {
+  const principal = document.getElementById('lib-grupo').value;
+  return Array.from(document.querySelectorAll('#lib-grupos-extras .lib-extra:checked')).map((c) => c.value).filter((g) => g !== principal).join(',');
+}
+document.getElementById('lib-grupo').addEventListener('change', () => {
+  renderizarGruposExtrasLib(lerGruposExtrasLib().split(',').filter(Boolean));
+});
+
 function abrirFormExercicioLib(ex) {
   document.getElementById('form-exercicio-lib-titulo').textContent = ex ? 'Editar exercício' : 'Novo exercício';
   document.getElementById('lib-id').value = ex?.id || '';
   document.getElementById('lib-nome').value = ex?.nome || '';
   document.getElementById('lib-grupo').value = ex?.grupo_muscular || GRUPOS_MUSCULARES[0];
+  renderizarGruposExtrasLib(ex ? String(ex.outros_grupos || '').split(',').map((g) => g.trim()).filter(Boolean) : []);
   document.getElementById('lib-equipamento').value = ex?.equipamento || '';
   document.getElementById('lib-dificuldade').value = ex?.dificuldade || '';
   document.getElementById('lib-video').value = ex?.video_url || '';
@@ -7558,6 +8347,24 @@ function abrirFormExercicioLib(ex) {
 }
 
 document.getElementById('btn-novo-exercicio-lib').addEventListener('click', () => abrirFormExercicioLib(null));
+
+// Exporta a biblioteca inteira (inclui os exercícios criados à mão) num arquivo para importar no Treino pro.
+document.getElementById('btn-exportar-treinopro').addEventListener('click', async () => {
+  try {
+    const lista = await garantirBibliotecaCarregada(true);
+    const exercicios = lista.map((e) => ({
+      grupo_muscular: e.grupo_muscular, outros_grupos: e.outros_grupos || null, nome: e.nome, video_url: e.video_url || null, imagem_url: e.imagem_url || null,
+      equipamento: e.equipamento || null, dificuldade: e.dificuldade || null, musculos_secundarios: e.musculos_secundarios || null, instrucoes: e.instrucoes || null,
+    }));
+    const blob = new Blob([JSON.stringify({ origem: 'academia', exportado_em: new Date().toISOString(), exercicios })], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'biblioteca-academia.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    mostrarToast(`${exercicios.length} exercícios exportados. Importe o arquivo no Treino pro (Biblioteca > Importar da academia).`);
+  } catch (err) { mostrarToast(err.message, true); }
+});
 document.getElementById('btn-cancelar-exercicio-lib').addEventListener('click', () => {
   document.getElementById('form-exercicio-lib').classList.add('oculto');
 });
@@ -7571,6 +8378,7 @@ document.getElementById('form-exercicio-lib').addEventListener('submit', async (
   const dados = {
     nome: document.getElementById('lib-nome').value.trim(),
     grupo_muscular: document.getElementById('lib-grupo').value,
+    outros_grupos: lerGruposExtrasLib() || null,
     equipamento: document.getElementById('lib-equipamento').value || null,
     dificuldade: document.getElementById('lib-dificuldade').value || null,
     video_url: document.getElementById('lib-video').value.trim() || null,
@@ -7595,8 +8403,7 @@ async function popularSelectLibTreino() {
   await garantirBibliotecaCarregada();
   const grupos = {};
   bibliotecaCache.forEach((ex) => {
-    if (!grupos[ex.grupo_muscular]) grupos[ex.grupo_muscular] = [];
-    grupos[ex.grupo_muscular].push(ex);
+    gruposDoExercicio(ex).forEach((g) => { if (!grupos[g]) grupos[g] = []; grupos[g].push(ex); });
   });
   let opts = '<option value="">— digitar nome manualmente —</option>';
   Object.keys(grupos).sort().forEach((g) => {

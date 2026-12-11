@@ -3,14 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Academia Gestão</title>
+  <title>Gestão Superação</title>
+  <meta name="apple-mobile-web-app-title" content="Gestão Superação">
+  <meta name="application-name" content="Gestão Superação">
   <link rel="stylesheet" href="style.css" />
 
   <!-- PWA: permite "Instalar app"/"Adicionar à tela inicial" no painel
        administrativo (mesmo mecanismo do totem, ver terminal.html). -->
   <link rel="manifest" href="manifest-painel.json">
-  <link rel="icon" href="icons/icon-512.png">
-  <link rel="apple-touch-icon" href="icons/icon-512.png">
+  <link rel="icon" href="icons/superacao-192.png">
+  <link rel="apple-touch-icon" href="icons/superacao-180.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -65,6 +67,7 @@
         <button class="nav-btn" data-secao="pagamento-rapido">Pagamento Rápido</button>
         <button class="nav-btn" data-secao="relatorios">Relatórios</button>
         <button class="nav-btn" data-secao="biblioteca">Biblioteca de Exercícios</button>
+        <button class="nav-btn" id="nav-acesso-portal" data-secao="acesso-portal">Acesso ao Portal</button>
         <button class="nav-btn oculto" id="nav-recuperacao" data-secao="recuperacao">Recuperação de Clientes <span class="badge inadimplente oculto" id="recup-notif-badge">0</span></button>
         <button class="nav-btn oculto" id="nav-usuarios" data-secao="usuarios">Usuários</button>
         <button class="nav-btn oculto" id="nav-config" data-secao="config">Configurações</button>
@@ -381,6 +384,15 @@
             </div>
           </form>
 
+          <div id="anamnese-portal-bloco" class="oculto" style="margin-top:14px">
+            <h4 style="margin:0 0 6px">Respostas do aluno no portal <span id="anamnese-portal-data" style="font-weight:400;font-size:12px;color:#667085"></span></h4>
+            <div id="anamnese-portal-itens" style="font-size:13px"></div>
+            <div id="anamnese-portal-ciclo" class="oculto" style="margin-top:10px">
+              <strong style="font-size:13px">Últimos registros de ciclo e dor</strong>
+              <div id="anamnese-portal-ciclo-lista" style="font-size:13px;color:#475467"></div>
+            </div>
+          </div>
+
           <div class="secao-topo" style="align-items:center;margin-top:24px">
             <h3 style="margin:0">Nova avaliação</h3>
             <button type="button" class="btn-secundario" id="btn-toggle-avaliacao">+ Nova avaliação</button>
@@ -525,6 +537,23 @@
 
           <!-- Modo nativo -->
           <div id="treino-painel-nativo">
+            <div id="periodizacao-card" class="form-painel" style="margin-bottom:14px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong>Periodização</strong>
+                <span style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn-secundario" id="btn-periodizacao-configurar">Configurar</button>
+                  <button type="button" class="btn-secundario oculto" id="btn-periodizacao-modelo-ciclo" title="Disponível porque a aluna informou endometriose na anamnese">Usar modelo de ciclo</button>
+                </span>
+              </div>
+              <div id="periodizacao-resumo" style="font-size:13px;color:#667085;margin-top:6px">Sem periodização: o treino é sempre o mesmo. Configure fases e progressão de carga.</div>
+              <div id="periodizacao-forcar" class="oculto" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                <label style="margin:0;font-size:13px">Fase atual:</label>
+                <select id="periodizacao-fase-select" style="width:auto"></select>
+                <button type="button" class="btn-secundario" id="btn-periodizacao-forcar">Definir</button>
+                <button type="button" class="btn-secundario oculto" id="btn-periodizacao-calendario">Voltar ao calendário</button>
+              </div>
+            </div>
+
             <div class="secao-topo" style="align-items:center">
               <div id="treino-abas" style="display:flex;gap:6px;flex-wrap:wrap"></div>
               <div style="display:flex;gap:8px">
@@ -647,6 +676,19 @@
                     <textarea id="exercicio-dica" rows="2"></textarea>
                     <label>Vídeo próprio (opcional, sobrescreve o da biblioteca)</label>
                     <input id="exercicio-video" placeholder="https://youtube.com/watch?v=..." />
+                    <div id="exercicio-periodizacao" class="oculto" style="margin-top:14px;padding:12px;background:#f9fafb;border-radius:8px">
+                      <strong style="font-size:13px">Periodização — o que muda em cada fase</strong>
+                      <p style="font-size:12px;color:#667085;margin:4px 0 8px">Deixe em branco o que não muda: vale o valor de cima.</p>
+                      <div id="exercicio-periodizacao-fases"></div>
+                      <strong style="font-size:13px;display:block;margin-top:10px">Progressão de carga</strong>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:4px">
+                        <div><label style="font-size:12px">Sobe</label><input id="prog-incremento" type="number" step="0.25" min="0" placeholder="ex: 2" style="width:90px" /></div>
+                        <div><label style="font-size:12px">Unidade</label><select id="prog-unidade" style="width:auto"><option value="kg">kg</option><option value="%">%</option></select></div>
+                        <div><label style="font-size:12px">A cada (semanas)</label><input id="prog-cada" type="number" step="1" min="1" value="2" style="width:90px" /></div>
+                        <div><label style="font-size:12px">Limite (opcional)</label><input id="prog-limite" type="number" step="0.25" min="0" placeholder="ex: 40" style="width:90px" /></div>
+                      </div>
+                      <p style="font-size:12px;color:#667085;margin:6px 0 0">Conta a partir do início de cada fase. Só funciona quando a carga começa por número (ex.: 20kg).</p>
+                    </div>
                     <div class="form-acoes">
                       <button type="submit" class="btn-primario" id="btn-salvar-exercicio-form">Salvar exercício</button>
                       <button type="button" class="btn-secundario" id="btn-cancelar-exercicio">Cancelar</button>
@@ -854,6 +896,16 @@
           Tudo que precisa da sua atenção: serviços vencidos e avaliações físicas (renovação vencida, ou etapa do
           passo a passo ainda não concluída). Nunca bloqueia o acesso do aluno — é só um lembrete interno.
         </p>
+        <div id="anamnese-pendentes-card" class="form-painel oculto" style="margin-bottom:14px">
+          <strong>📋 Anamnese pendente</strong>
+          <p id="anamnese-pendentes-resumo" style="font-size:13px;color:#667085;margin:4px 0 8px"></p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-primario" id="btn-anamnese-avisar-push">🔔 Avisar pelo celular</button>
+            <button type="button" class="btn-secundario" id="btn-anamnese-avisar-zap">💬 Enviar por WhatsApp / e-mail</button>
+            <button type="button" class="btn-secundario" id="btn-anamnese-ver-lista">Ver lista</button>
+          </div>
+          <div id="anamnese-pendentes-lista" class="oculto" style="max-height:260px;overflow:auto;margin-top:8px;font-size:13px"></div>
+        </div>
         <div id="pendencias-vazio" class="oculto" style="color:#667085;font-size:14px">Nenhuma pendência agora. Tudo em dia! ✅</div>
         <div id="lista-pendencias"></div>
       </section>
@@ -1010,6 +1062,14 @@
               <option value="atrasado">Atrasado</option>
               <option value="cancelado">Cancelado</option>
               <option value="estornado">Estornado</option>
+            </select>
+          </div>
+          <div style="flex:1;min-width:160px">
+            <label>Tipo de plano</label>
+            <select id="filtro-conta-tipo">
+              <option value="">Todos</option>
+              <option value="recorrencia">💳 Recorrência (cartão)</option>
+              <option value="normal">Plano normal (Pix/balcão)</option>
             </select>
           </div>
         </div>
@@ -1254,6 +1314,14 @@
               </select>
             </div>
             <div>
+              <label>Tipo de plano</label>
+              <select id="rel-fin-tipo-plano">
+                <option value="">Todos</option>
+                <option value="recorrencia">Recorrência (cartão)</option>
+                <option value="normal">Plano normal</option>
+              </select>
+            </div>
+            <div>
               <label>Ordenar por</label>
               <select id="rel-fin-ordenar">
                 <option value="vencimento">Vencimento</option>
@@ -1440,7 +1508,7 @@
       <section id="secao-biblioteca" class="secao oculto">
         <div class="secao-topo">
           <h2>Biblioteca de Exercícios</h2>
-          <button class="btn-primario" id="btn-novo-exercicio-lib">+ Novo exercício</button>
+          <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-secundario" id="btn-exportar-treinopro" type="button" title="Baixa um arquivo com toda a biblioteca para importar no Treino pro">Exportar para o Treino pro</button><button class="btn-primario" id="btn-novo-exercicio-lib">+ Novo exercício</button></span>
         </div>
         <p style="color:#667085;font-size:13px;margin-top:0">Catálogo único de exercícios com vídeo de execução. Ao montar um treino na aba "Treino" do perfil do aluno, dá pra escolher um exercício direto daqui — o vídeo e a imagem já vêm preenchidos.</p>
 
@@ -1452,6 +1520,8 @@
             <div>
               <label>Grupo muscular *</label>
               <select id="lib-grupo" required></select>
+              <label style="margin-top:8px">Também aparece em (opcional)</label>
+              <div id="lib-grupos-extras"></div>
             </div>
             <div>
               <label>Equipamento</label>
@@ -1494,6 +1564,10 @@
           </div>
         </form>
 
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 0">
+          <input type="search" id="lib-busca" placeholder="Pesquisar por nome ou grupo (ex.: rosca, costas, tríceps)" autocomplete="off" style="flex:1 1 280px;min-width:0" />
+          <span id="lib-contagem" style="color:#667085;font-size:13px"></span>
+        </div>
         <div class="chip-group" id="lib-filtro-grupos" style="display:flex;gap:6px;flex-wrap:wrap;margin:14px 0"></div>
         <div class="lib-grid" id="lib-grid"></div>
       </section>
@@ -1875,6 +1949,34 @@
         </div>
       </section>
 
+      <!-- ACESSO AO PORTAL DO ALUNO -->
+      <section id="secao-acesso-portal" class="secao oculto">
+        <div class="secao-topo"><h2>Acesso dos alunos ao portal</h2></div>
+        <p style="margin:0 0 10px;color:#667085;font-size:13px">
+          Veja quem já entrou no portal, quem conectou a conta Google e ajude quem esqueceu a senha. Consultar a senha
+          fica registrado no histórico do aluno (quem e quando).
+        </p>
+        <div class="form-acoes" style="align-items:flex-end">
+          <div style="flex:1;min-width:200px"><label>Buscar (nome, CPF ou e-mail)</label><input id="acesso-portal-busca" /></div>
+          <div>
+            <label>Mostrar</label>
+            <select id="acesso-portal-filtro">
+              <option value="">Todos</option>
+              <option value="google">Com Google conectado</option>
+              <option value="sem_google">Só CPF e senha</option>
+              <option value="nunca">Nunca acessaram</option>
+            </select>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;padding-bottom:8px"><input type="checkbox" id="acesso-portal-inativos" style="width:auto" /> Mostrar inativos</label>
+          <button type="button" class="btn-primario" id="btn-acesso-portal-buscar">Buscar</button>
+        </div>
+        <p id="acesso-portal-resumo" style="font-size:12.5px;color:#667085"></p>
+        <table class="tabela">
+          <thead><tr><th>Aluno</th><th>E-mail</th><th>Portal</th><th>Último acesso</th><th>Google</th><th>Ações</th></tr></thead>
+          <tbody id="lista-acesso-portal"></tbody>
+        </table>
+      </section>
+
       <!-- USUÁRIOS -->
       <section id="secao-usuarios" class="secao oculto">
         <div class="secao-topo">
@@ -1910,6 +2012,28 @@
       <section id="secao-config" class="secao oculto">
         <div class="secao-topo">
           <h2>Configurações</h2>
+        </div>
+
+        <div class="form-painel" id="bloco-aparelhos">
+          <h3 style="margin-top:0">Aparelhos do totem</h3>
+          <p style="margin:0 0 10px;color:#667085;font-size:13px">
+            Cada tablet ou celular usado como totem precisa ser <b>pareado</b>: gere um código aqui e digite na tela
+            "Parear este aparelho" que aparece nele (o código vale 10 minutos e só funciona uma vez). Se perder um
+            aparelho, revogue-o na lista e ele para de funcionar na hora.
+          </p>
+          <div class="form-acoes" style="align-items:flex-end">
+            <div style="flex:1;min-width:200px"><label>Nome do aparelho</label><input id="aparelho-nome" maxlength="60" placeholder="ex: Tablet da recepção" /></div>
+            <button type="button" class="btn-primario" id="btn-aparelho-codigo">Gerar código de pareamento</button>
+          </div>
+          <div id="aparelho-codigo-box" class="oculto" style="margin:12px 0;padding:14px;border:2px dashed #16a34a;border-radius:12px;text-align:center">
+            <div style="font-size:12px;color:#667085">Digite este código no aparelho:</div>
+            <div id="aparelho-codigo-texto" style="font-size:34px;letter-spacing:5px;font-weight:700;font-family:monospace"></div>
+            <div id="aparelho-codigo-validade" style="font-size:12px;color:#667085"></div>
+          </div>
+          <table class="tabela" style="margin-top:12px">
+            <thead><tr><th>Aparelho</th><th>Pareado em</th><th>Último uso</th><th></th></tr></thead>
+            <tbody id="lista-aparelhos"><tr><td colspan="4">Carregando...</td></tr></tbody>
+          </table>
         </div>
 
         <form id="form-config-app" class="form-painel">
@@ -2214,6 +2338,26 @@
           </form>
         </div>
 
+        <form class="form-painel" id="form-planos-recorrencia-cadastro">
+          <h3 style="margin-top:0">📋 Modalidades recorrentes para novos cadastros</h3>
+          <p style="margin-top:0;color:#667085;font-size:13px">Cadastre as opções que aparecem depois que o aluno conclui o cadastro. O valor informado é mensal; deixe o número de cobranças vazio para uma assinatura sem prazo definido. Descontos e condições são congelados no contrato de cada aluno.</p>
+          <div id="lista-planos-recorrencia-cadastro"></div>
+          <div class="form-acoes">
+            <button type="button" class="btn-secundario" id="btn-adicionar-plano-recorrencia">+ Adicionar modalidade</button>
+            <button type="submit" class="btn-primario">Salvar modalidades recorrentes</button>
+          </div>
+        </form>
+
+        <form class="form-painel" id="form-combos-recorrencia">
+          <h3 style="margin-top:0">🎁 Combos (adicional mensal)</h3>
+          <p style="margin-top:0;color:#667085;font-size:13px">Opções que o aluno pode somar à modalidade, como a avaliação física. O adicional é mensal e entra no valor da assinatura (ex.: avaliação de R$ 120 em 3 meses = R$ 40 por mês). Mudar um combo vale só para novas adesões.</p>
+          <div id="lista-combos-recorrencia"></div>
+          <div class="form-acoes">
+            <button type="button" class="btn-secundario" id="btn-adicionar-combo">+ Adicionar combo</button>
+            <button type="submit" class="btn-primario">Salvar combos</button>
+          </div>
+        </form>
+
         <form class="form-painel" id="form-oferta-assinatura">
           <h3 style="margin-top:0">💳 Pagamento automático — oferta e desconto</h3>
           <p style="margin-top:0;color:#667085;font-size:13px">
@@ -2224,9 +2368,9 @@
             O recurso ainda está desligado no servidor (variável <code>MERCADOPAGO_ASSINATURAS=1</code>). Você já pode editar a oferta; o botão só aparece para os alunos depois que ele for ligado.
           </p>
 
-          <h3>Desconto para quem assinar</h3>
+          <h3>Desconto legado para assinaturas sem modalidade específica</h3>
           <label style="display:flex;gap:8px;align-items:center;font-weight:600">
-            <input type="checkbox" id="oferta-desc-ativo" style="width:auto" /> Dar desconto a quem optar pelo pagamento automático
+            <input type="checkbox" id="oferta-desc-ativo" style="width:auto" /> Aplicar desconto às assinaturas criadas sem modalidade cadastrada
           </label>
           <div id="oferta-desc-bloco" class="oculto" style="display:none;gap:10px;flex-wrap:wrap;margin-top:8px">
             <div>
@@ -2622,6 +2766,42 @@
   </div>
 
   <!-- MODAL: Modelo de mensagem (Recuperação de Clientes) -->
+  <!-- MODAL: Periodização do aluno (fases + modo) -->
+  <div id="modal-periodizacao" class="modal-overlay oculto">
+    <div class="modal-card">
+      <div class="modal-topo">
+        <h3>Periodização do treino</h3>
+        <button type="button" class="btn-fechar-painel" id="btn-fechar-modal-periodizacao" title="Fechar">&times;</button>
+      </div>
+      <form id="form-periodizacao">
+        <label>Nome do programa *</label>
+        <input id="per-nome" required placeholder="ex: Bloco de força" />
+        <div class="grid-2">
+          <div>
+            <label>Como a fase muda?</label>
+            <select id="per-modo">
+              <option value="calendario">Pelo calendário (automático)</option>
+              <option value="manual">Manual (eu escolho a fase)</option>
+            </select>
+          </div>
+          <div><label>Início *</label><input id="per-inicio" type="date" required /></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px"><input type="checkbox" id="per-repetir" style="width:auto" /> Recomeçar da 1ª fase quando terminar (calendário)</label>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+          <strong style="font-size:13px">Fases (na ordem)</strong>
+          <button type="button" class="btn-secundario" id="btn-per-bloco" title="Preenche 3 fases: adaptação, força e deload">Modelo: bloco clássico</button>
+        </div>
+        <div id="per-fases" style="margin-top:6px"></div>
+        <button type="button" class="btn-secundario" id="btn-per-add-fase" style="margin-top:6px">+ Adicionar fase</button>
+        <div class="form-acoes">
+          <button type="submit" class="btn-primario">Salvar periodização</button>
+          <button type="button" class="btn-secundario perigo oculto" id="btn-per-encerrar">Encerrar programa</button>
+          <button type="button" class="btn-secundario" id="btn-per-cancelar">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: Modelos de treino salvos (prévia + aplicar ao aluno) -->
   <div id="modal-modelos-treino" class="modal-overlay oculto">
     <div class="modal-card">
@@ -2780,6 +2960,7 @@
   <script src="vendor/onnx/runtime/ort.wasm.min.js"></script>
   <script src="facial-sface.js"></script>
   <script src="facial-guiado.js"></script>
+  <script src="busca-fonetica.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

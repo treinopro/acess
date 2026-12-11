@@ -43,8 +43,31 @@ function diasDesde(dataHoraSql) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 }
 
-/** A avaliação MAIS RECENTE de cada aluno (por data_avaliacao) — só essa entra em qualquer pendência. */
+// Dispensar avaliação (2026-12-07): a recepção pode tirar da lista uma avaliação
+// (vencida ou com etapa pendente) de aluno que saiu da academia — não tem como
+// avisá-lo. A coluna dispensada_em fica no próprio pipeline: uma avaliação NOVA
+// do mesmo aluno é outro pipeline, então volta a gerar aviso normalmente.
+// A coluna também está em migrate.js; aqui é garantida na primeira chamada para
+// que a tela de Pendências não quebre se o servidor subir sem rodar a migração.
+let colunaDispensadaGarantida = null;
+function garantirColunaDispensada() {
+  if (!colunaDispensadaGarantida) {
+    colunaDispensadaGarantida = db.execute('ALTER TABLE avaliacao_pipeline ADD COLUMN dispensada_em TEXT')
+      .catch((err) => {
+        if (/duplicate column name/i.test(err.message)) return;
+        colunaDispensadaGarantida = null; // tenta de novo na próxima chamada
+        throw err;
+      });
+  }
+  return colunaDispensadaGarantida;
+}
+
+/**
+ * A avaliação MAIS RECENTE de cada aluno (por data_avaliacao) — só essa entra em qualquer pendência.
+ * Se a mais recente foi dispensada, o aluno some da lista (não cai para uma avaliação mais antiga).
+ */
 async function listarPipelinesMaisRecentes() {
+  await garantirColunaDispensada();
   const result = await db.execute(`
     WITH ranked AS (
       SELECT ap.*, a.nome as aluno_nome,
@@ -52,9 +75,35 @@ async function listarPipelinesMaisRecentes() {
       FROM avaliacao_pipeline ap
       JOIN alunos a ON a.id = ap.aluno_id
     )
-    SELECT * FROM ranked WHERE rn = 1
+    SELECT * FROM ranked WHERE rn = 1 AND dispensada_em IS NULL
   `);
   return result.rows;
+}
+
+/**
+ * Data da avaliação mais recente de cada aluno, olhando TODAS as fontes: avaliações do cadastro, o pipeline
+ * e o AvaliaPro (mesmo banco). Uma avaliação nova feita fora do pipeline também resolve a renovação.
+ * Devolve Map(aluno_id -> 'AAAA-MM-DD').
+ */
+async function ultimaAvaliacaoPorAluno() {
+  const mapa = new Map();
+  const somar = (alunoId, data) => {
+    const d = String(data || '').slice(0, 10);
+    if (alunoId && d && (!mapa.has(alunoId) || d > mapa.get(alunoId))) mapa.set(alunoId, d);
+  };
+  const consultas = [
+    'SELECT aluno_id, MAX(data_avaliacao) AS d FROM avaliacoes_fisicas GROUP BY aluno_id',
+    'SELECT aluno_id, MAX(data_avaliacao) AS d FROM avaliacao_pipeline GROUP BY aluno_id',
+    "SELECT v.externo_id AS aluno_id, MAX(ax.data) AS d FROM avaliacoes ax JOIN avaliandos v ON v.id = ax.avaliando_id WHERE v.origem = 'academia' GROUP BY v.externo_id",
+  ];
+  for (const sql of consultas) {
+    try {
+      (await db.execute(sql)).rows.forEach((r) => somar(r.aluno_id, r.d));
+    } catch (err) {
+      if (!/no such (table|column)/i.test(String(err.message || err))) throw err;
+    }
+  }
+  return mapa;
 }
 
 function proximaEtapaPendente(pipeline) {
@@ -93,10 +142,11 @@ async function listarPendenciasAjusteCarga() {
 // recentes primeiro.
 router.get('/', async (req, res, next) => {
   try {
-    const [servicos, pipelinesRecentes, ajustesCarga] = await Promise.all([
+    const [servicos, pipelinesRecentes, ajustesCarga, ultimaAvaliacao] = await Promise.all([
       listarPendenciasServicosVencidos(),
       listarPipelinesMaisRecentes(),
       listarPendenciasAjusteCarga(),
+      ultimaAvaliacaoPorAluno(),
     ]);
 
     const pendenciasAjusteCarga = ajustesCarga.map((t) => ({
@@ -121,6 +171,9 @@ router.get('/', async (req, res, next) => {
 
     const pendenciasAvaliacao = [];
     for (const p of pipelinesRecentes) {
+      // Já existe avaliação mais nova (em qualquer fonte): esta renovação/etapa está resolvida.
+      const maisNova = ultimaAvaliacao.get(p.aluno_id);
+      if (maisNova && maisNova > String(p.data_avaliacao).slice(0, 10)) continue;
       const diasDesdeAvaliacao = Math.floor((Date.now() - new Date(`${p.data_avaliacao}T12:00:00Z`).getTime()) / 86400000);
       if (diasDesdeAvaliacao > CADENCIA_AVALIACAO_DIAS) {
         pendenciasAvaliacao.push({
@@ -170,6 +223,43 @@ router.patch('/avaliacao/:pipelineId/etapa', async (req, res, next) => {
       args: [req.params.pipelineId],
     });
     if (result.rowsAffected === 0) return res.status(404).json({ erro: 'Avaliação não encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/pendencias/avaliacao/:pipelineId/dispensar — tira a avaliação da lista de Pendências
+// (renovação vencida ou etapa pendente). Só vale para esta avaliação: uma nova avaliação do aluno volta a gerar aviso.
+router.patch('/avaliacao/:pipelineId/dispensar', async (req, res, next) => {
+  try {
+    await garantirColunaDispensada();
+    const result = await db.execute({
+      sql: "UPDATE avaliacao_pipeline SET dispensada_em = datetime('now') WHERE id = ? AND dispensada_em IS NULL",
+      args: [req.params.pipelineId],
+    });
+    if (result.rowsAffected === 0) {
+      const existe = await db.execute({ sql: 'SELECT 1 FROM avaliacao_pipeline WHERE id = ?', args: [req.params.pipelineId] });
+      if (!existe.rows.length) return res.status(404).json({ erro: 'Avaliação não encontrada.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/pendencias/ajuste-carga/:treinoId/dispensar — tira o aviso de ajuste de carga deste treino
+// (zera o sinal nos exercícios dele). Só volta se o aluno reportar de novo mais de 13 repetições no portal.
+router.patch('/ajuste-carga/:treinoId/dispensar', async (req, res, next) => {
+  try {
+    const result = await db.execute({
+      sql: 'UPDATE treino_exercicios SET precisa_ajuste_carga = 0 WHERE treino_id = ? AND precisa_ajuste_carga = 1',
+      args: [req.params.treinoId],
+    });
+    if (result.rowsAffected === 0) {
+      const existe = await db.execute({ sql: 'SELECT 1 FROM treinos WHERE id = ?', args: [req.params.treinoId] });
+      if (!existe.rows.length) return res.status(404).json({ erro: 'Treino não encontrado.' });
+    }
     res.json({ ok: true });
   } catch (err) {
     next(err);

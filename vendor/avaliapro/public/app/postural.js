@@ -497,7 +497,20 @@ var Postural = (function () {
     botao.disabled = true;
     botao.textContent = 'Analisando…';
     try {
-      var lm = await MP.landmarker('IMAGE');
+      // A primeira análise baixa o modelo (~30 MB) — no celular pode levar
+      // um minuto. Mostra isso em vez de parecer que o botão não fez nada.
+      botao.textContent = 'Carregando modelo…';
+      UI.toast('Carregando o modelo de análise. Na primeira vez pode levar até 1 minuto.');
+      var lm = await Promise.race([
+        MP.landmarker('IMAGE'),
+        new Promise(function (_, rej) {
+          setTimeout(function () {
+            var e = new Error('O modelo demorou demais para carregar. Confira a internet e tente de novo.');
+            rej(e);
+          }, 150000);
+        }),
+      ]);
+      botao.textContent = 'Analisando…';
       var vistas = [];
 
       for (var i = 0; i < App.config.vistasPosturais.length; i++) {

@@ -297,3 +297,12 @@ td.num { font-variant-numeric: tabular-nums; }
   .topo { padding: 10px 12px; }
   .campos { grid-template-columns: 1fr 1fr; }
 }
+
+/* Toque no celular: segurar não seleciona a foto nem o texto dos botões,
+   não abre o menu de "salvar imagem" e dois toques rápidos não dão zoom. */
+canvas, img, button, .btn, .midia-caixa, .modal button {
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+}
+button, .btn, input, select, label { touch-action: manipulation; }
+canvas { -webkit-tap-highlight-color: transparent; }

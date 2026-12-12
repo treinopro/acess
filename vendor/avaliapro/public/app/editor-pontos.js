@@ -22,6 +22,8 @@ var EditorPontos = (function () {
     var limites = AvaliaProPostura.LIMITES;
     var base = original, movidos = {};
     var sel = pontos[0][0], ativo = false, ancora = null, inicio = null;
+    var historico = [];   // estados de `movidos` para Desfazer
+    var dedo = null, moveu = false, antes = null;   // um dedo por vez
 
     function atual() {
       return Object.keys(movidos).length
@@ -51,6 +53,7 @@ var EditorPontos = (function () {
       'background:#000;border-radius:8px"></canvas>' +
       '<div style="display:flex;gap:6px;align-items:center;margin-top:8px">' +
       '<span class="nota" style="flex:1">Ajuste fino do ponto selecionado</span>' +
+      '<button type="button" class="btn contorno pequeno" id="edpDesfazer">↶ Desfazer</button>' +
       '<button type="button" class="btn contorno pequeno" data-aj="-1,0">◀</button>' +
       '<button type="button" class="btn contorno pequeno" data-aj="0,-1">▲</button>' +
       '<button type="button" class="btn contorno pequeno" data-aj="0,1">▼</button>' +
@@ -62,6 +65,15 @@ var EditorPontos = (function () {
         : '<button class="btn contorno" id="edpAuto">Voltar ao automático</button>') +
       '<button class="btn" data-fechar-modal>Cancelar</button></div>',
       { largo: true });
+
+    // Celular: sem seleção de texto/foto ao segurar, sem menu de imagem e
+    // sem zoom por pinça ou toque duplo enquanto o editor está aberto.
+    c.style.webkitUserSelect = c.style.userSelect = 'none';
+    c.style.webkitTouchCallout = 'none';
+    c.style.touchAction = 'manipulation';
+    ['gesturestart', 'gesturechange', 'contextmenu', 'selectstart'].forEach(function (nomeEv) {
+      c.addEventListener(nomeEv, function (ev) { ev.preventDefault(); });
+    });
 
     var cv = c.querySelector('#edpCv');
     cv.width = W; cv.height = H;
@@ -155,6 +167,10 @@ var EditorPontos = (function () {
     // arraste relativo: o ponto anda a mesma distância que o dedo
     cv.addEventListener('pointerdown', function (ev) {
       ev.preventDefault();
+      // Segundo dedo (pinça, palma): ignora, senão a âncora pula e o ponto
+      // anda sozinho.
+      if (dedo !== null) return;
+      dedo = ev.pointerId; moveu = false; antes = JSON.stringify(movidos);
       var p = posicao(ev), melhor = null, dist = 24 / escala();
       pontos.forEach(function (ponto) {
         var q = xy(ponto[0]), d = Math.hypot(q.x - p.x, q.y - p.y);
@@ -166,19 +182,37 @@ var EditorPontos = (function () {
       desenhar();
     });
     cv.addEventListener('pointermove', function (ev) {
-      if (!ativo) return;
+      if (!ativo || ev.pointerId !== dedo) return;
       ev.preventDefault();
       var p = posicao(ev);
       if (p.x === ancora.x && p.y === ancora.y) return;
+      // Só conta como movimento depois de andar uns pixels: um toque
+      // parado não desloca o ponto nem entra no histórico.
+      if (!moveu) {
+        if (Math.hypot(p.x - ancora.x, p.y - ancora.y) * escala() < 4) return;
+        moveu = true; historico.push(antes);
+      }
       colocar(inicio.x + p.x - ancora.x, inicio.y + p.y - ancora.y);
       desenhar();
     });
-    function soltar() { if (!ativo) return; ativo = false; chips(); desenhar(); }
+    function soltar(ev) {
+      if (ev && ev.pointerId !== dedo) return;
+      dedo = null;
+      if (!ativo) return;
+      ativo = false; chips(); desenhar();
+    }
     cv.addEventListener('pointerup', soltar);
     cv.addEventListener('pointercancel', soltar);
 
+    c.querySelector('#edpDesfazer').onclick = function () {
+      if (!historico.length) { UI.toast('Nada para desfazer.'); return; }
+      movidos = JSON.parse(historico.pop());
+      chips(); desenhar();
+    };
+
     c.querySelectorAll('[data-aj]').forEach(function (b) {
       b.onclick = function () {
+        historico.push(JSON.stringify(movidos));
         var d = b.dataset.aj.split(',').map(Number), passo = Math.max(0.5, 1 / escala()), p = xy(sel);
         colocar(p.x + d[0] * passo, p.y + d[1] * passo);
         desenhar();
@@ -190,6 +224,7 @@ var EditorPontos = (function () {
         base = Object.assign({}, original.auto);
         if (original.prumoX != null) base.prumoX = original.prumoX;
       } else base = original;
+      historico.push(JSON.stringify(movidos));
       movidos = {};
       chips();
       desenhar();

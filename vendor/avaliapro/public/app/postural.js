@@ -138,14 +138,14 @@ var Postural = (function () {
       input.onchange = async function () {
         if (!input.files || !input.files[0]) return;
         try {
-          var dataUrl = await UI.lerArquivo(input.files[0]);
-          var reduzida = await UI.reduzirImagem(dataUrl, 1600, 0.92);
+          marcarEnviando(chave, 'Lendo a foto…');
+          var reduzida = await UI.lerArquivo(input.files[0]);   // enviarFoto reduz
           // Arquivo avulso não tem rajada — a análise dessa vista cai
           // em quadro único e, portanto, sem margem de erro. A tela
           // registra isso no relatório em vez de fingir que é igual.
           delete _amostras[chave];
           await enviarFoto(chave, reduzida);
-        } catch (e) { UI.erro(e); }
+        } catch (e) { marcarEnviando(chave, 'Sem foto'); UI.erro(e); }
         input.value = '';
       };
     }
@@ -258,7 +258,9 @@ var Postural = (function () {
       return;
     }
     try {
-      var img = await MP.imagem(API.midia(foto.id));
+      var img;
+      try { img = await MP.imagem(API.midia(foto.id)); }
+      catch (e1) { img = await MP.imagem(API.midia(foto.id)); }   // uma nova tentativa
       imagensCarregadas[chave] = { id: foto.id, img: img };
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
@@ -445,13 +447,48 @@ var Postural = (function () {
     } catch (e) { return null; }
   }
 
+  // Troca o "Sem foto" da vista por um aviso de envio, para que a tela
+  // mostre algo no mesmo instante em vez de parecer parada.
+  function marcarEnviando(chave, texto) {
+    var campo = document.getElementById('up_' + chave);
+    var vazio = campo && campo.parentNode && campo.parentNode.querySelector('.midia-vazia');
+    if (vazio) vazio.textContent = texto;
+  }
+
   async function enviarFoto(chave, dataUrl) {
-    await API.post('/avaliacoes/' + _avaliacao.id + '/midias', {
-      categoria: 'foto_postural', chave: chave, dados: dataUrl,
-    });
-    var r = await API.get('/avaliacoes/' + _avaliacao.id);
-    _avaliacao = r.avaliacao;
+    var avaliacaoId = _avaliacao.id;
+    // Na versão online a foto vai para o banco: menor = envio e leitura
+    // bem mais rápidos, e 1280 px sobra para o detector de pose.
+    var nuvem = App.config.armazenamento && App.config.armazenamento !== 'disco';
+    var pronta = await UI.reduzirImagem(dataUrl, nuvem ? 1280 : 1600, nuvem ? 0.85 : 0.92);
+
+    marcarEnviando(chave, 'Enviando foto…');
+    var img = await MP.imagem(pronta);        // já decodificada, sem rede
+    var resp;
+    try {
+      resp = await API.post('/avaliacoes/' + avaliacaoId + '/midias', {
+        categoria: 'foto_postural', chave: chave, dados: pronta,
+      });
+    } catch (e) { marcarEnviando(chave, 'Sem foto'); throw e; }
+    if (!_avaliacao || _avaliacao.id !== avaliacaoId) return;   // saiu da tela
+
+    // Mostra a foto agora, com os bytes que já estão aqui — sem esperar
+    // outra ida ao servidor nem reler a imagem do banco.
+    var nova = {
+      id: resp.midia.id, categoria: 'foto_postural', chave: chave,
+      mime: resp.midia.mime, bytes: resp.midia.bytes,
+      url: 'midias/' + resp.midia.id, liberado: false,
+    };
+    _avaliacao.midias = (_avaliacao.midias || []).filter(function (m) {
+      return !(m.categoria === 'foto_postural' && m.chave === chave);
+    }).concat([nova]);
+    imagensCarregadas[chave] = { id: nova.id, img: img };
     desenhar();
+
+    // Sincroniza com o servidor em segundo plano, sem redesenhar.
+    API.get('/avaliacoes/' + avaliacaoId).then(function (r) {
+      if (_avaliacao && _avaliacao.id === avaliacaoId) _avaliacao = r.avaliacao;
+    }).catch(function () { /* a cópia local já está certa */ });
   }
 
   // ── análise ───────────────────────────────────────────────────

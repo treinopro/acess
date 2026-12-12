@@ -124,6 +124,15 @@ function criarModulo({
     next();
   });
 
+  // Respostas da API nunca ficam em cache: lista e avaliação mudam a cada
+  // envio, e uma cópia velha (do navegador ou de um proxy) fazia a foto ou
+  // a avaliação nova só aparecer depois de recarregar a página. A rota de
+  // mídia sobrescreve isso com o cache imutável dela.
+  router.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   // Configuração que o front precisa para montar tudo: tipos, campos,
   // protocolos, versões e estado da leitura por foto.
   router.get('/api/config', async (req, res) => {

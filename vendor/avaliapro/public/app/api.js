@@ -22,7 +22,8 @@ var API = (function () {
   }
 
   async function pedir(metodo, caminho, corpo) {
-    var opcoes = { method: metodo, headers: {} };
+    // no-store: o navegador nunca devolve uma cópia velha da lista/avaliação.
+    var opcoes = { method: metodo, headers: {}, cache: 'no-store' };
     var t = token();
     if (t) opcoes.headers['Authorization'] = 'Bearer ' + t;
     if (corpo !== undefined) {

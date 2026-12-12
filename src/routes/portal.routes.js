@@ -32,7 +32,7 @@ const db = require('../db/client');
 const { sqlAtualizadoEm } = require('../services/alunoAtualizadoEm.service');
 const acessoTerminal = require('../services/acessoTerminal.service');
 const pagamentoContas = require('../services/pagamentoContas.service');
-const mercadopago = require('../services/payment/mercadopago.service');
+const pixProvedor = require('../services/payment/pixProvedor.service');
 const emailBoasVindas = require('../services/emailBoasVindas.service');
 const gamificacao = require('../services/gamificacao.service');
 const { primeiroVencimento, ehRecorrente } = require('../services/cobrancas.service');
@@ -962,11 +962,11 @@ router.post('/cadastro/pix', limitadorSenhaPortal, async (req,res,next) => {
   let assinaturaPendente={rows:[]};
   if(assinaturas.habilitado()){try{assinaturaPendente=await db.execute({sql:"SELECT id FROM assinaturas_mp WHERE matricula_id=? AND status IN ('pending','authorized','paused') LIMIT 1",args:[c.matricula_id]});}catch(e){if(!/no such table: assinaturas_mp/i.test(String(e.message||e)))throw e;}}
   if(assinaturaPendente.rows[0])return res.status(409).json({erro:'Já existe uma assinatura aguardando confirmação. Conclua ou cancele a etapa no Mercado Pago antes de escolher Pix.'});
-  if(c.provedor_referencia){const o=await mercadopago.consultarOrder(c.provedor_referencia);const pm=o.transactions?.payments?.[0]?.payment_method||{};return res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:pm.qr_code||null,qr_code_pix_imagem:pm.qr_code_base64||null});}
+  if(c.provedor_referencia){const st=await pixProvedor.statusPix(c.provedor==='infinitepay'?'infinitepay':'mercadopago',c.provedor_referencia);return res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:st.qrCodePix,qr_code_pix_imagem:st.qrCodePixImagem,link_pagamento:c.provedor==='infinitepay'?st.qrCodePix:null});}
   const teste=process.env.MERCADOPAGO_TEST_PAYER_EMAIL;
-  const o=await mercadopago.criarOrderPix({descricao:c.descricao||`Matrícula - ${c.plano_nome}`,valorCentavos:Number(c.valor_centavos),referenciaExterna:c.id,email:teste||auth.aluno.email||`aluno-${String(auth.aluno.cpf).replace(/\\D/g,'')}@academia-gestao.com`,firstName:teste?'APRO':undefined});
-  await db.execute({sql:'UPDATE cobrancas SET provedor_referencia=? WHERE id=? AND provedor_referencia IS NULL',args:[String(o.id),c.id]});
-  const pm=o.transactions?.payments?.[0]?.payment_method||{};res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:pm.qr_code||null,qr_code_pix_imagem:pm.qr_code_base64||null});
+  const pix=await pixProvedor.criarPix({tipo:'cobranca',descricao:c.descricao||`Matrícula - ${c.plano_nome}`,valorCentavos:Number(c.valor_centavos),referenciaExterna:c.id,email:teste||auth.aluno.email||`aluno-${String(auth.aluno.cpf).replace(/\\D/g,'')}@academia-gestao.com`,firstName:teste?'APRO':undefined});
+  await db.execute({sql:"UPDATE cobrancas SET provedor = CASE WHEN ?='infinitepay' THEN 'infinitepay' ELSE provedor END, provedor_referencia=? WHERE id=? AND provedor_referencia IS NULL",args:[pix.provedor,pix.provedorReferencia,c.id]});
+  res.json({cobranca_id:c.id,valor_centavos:c.valor_centavos,qr_code_pix:pix.qrCodePix,qr_code_pix_imagem:pix.qrCodePixImagem,link_pagamento:pix.linkPagamento});
  }catch(e){next(e);}
 });
 router.get('/cadastro/recorrencia/planos', async (req, res, next) => {
@@ -1028,15 +1028,13 @@ async function confirmarPagamentoEAtivarMatricula(cobrancaId) {
   let c = cobrancaResult.rows[0];
   if (!c) throw Object.assign(new Error('Cobrança não encontrada.'), { status: 404 });
 
-  if (c.status !== 'pago' && c.provedor === 'mercadopago' && c.provedor_referencia) {
+  if (c.status !== 'pago' && pixProvedor.ehPixDeGateway(c)) {
     try {
-      const order = await mercadopago.consultarOrder(c.provedor_referencia);
-      const pagamentoOrder = order.transactions?.payments?.[0] || {};
-      const aprovado = order.status === 'processed' || pagamentoOrder.status === 'approved';
-      if (aprovado) {
+      const st = await pixProvedor.statusPix(c.provedor, c.provedor_referencia);
+      if (st.pago) {
         await db.execute({
-          sql: `UPDATE cobrancas SET status = 'pago', metodo_pagamento = 'pix', pago_em = datetime('now') WHERE id = ?`,
-          args: [c.id],
+          sql: `UPDATE cobrancas SET status = 'pago', metodo_pagamento = ?, pago_em = datetime('now') WHERE id = ?`,
+          args: [st.capture === 'credit_card' ? 'credit_card' : 'pix', c.id],
         });
         c = { ...c, status: 'pago' };
       }
@@ -1150,14 +1148,14 @@ router.post('/upgrade', limitadorSenhaPortal, async (req, res, next) => {
     const emailPagador = emailTeste || aluno.email || `aluno-${String(aluno.cpf).replace(/\D/g, '')}@academia-gestao.com`;
     const firstNamePagador = emailTeste ? 'APRO' : undefined;
 
-    const order = await mercadopago.criarOrderPix({
+    const pix = await pixProvedor.criarPix({
+      tipo: 'cobranca',
       descricao,
       valorCentavos: p.valor_centavos,
       referenciaExterna: cobrancaId,
       email: emailPagador,
       firstName: firstNamePagador,
     });
-    const metodoPix = order.transactions?.payments?.[0]?.payment_method || {};
 
     const hoje = new Date().toISOString().slice(0, 10);
     const dataFim = p.duracao_dias ? new Date(Date.now() + p.duracao_dias * 86400000).toISOString().slice(0, 10) : null;
@@ -1175,14 +1173,15 @@ router.post('/upgrade', limitadorSenhaPortal, async (req, res, next) => {
     const vencimentoCobranca = ehRecorrente(p.tipo) ? primeiroVencimento(hoje) : hoje;
     await db.execute({
       sql: `INSERT INTO cobrancas (id, aluno_id, matricula_id, valor_centavos, provedor, provedor_referencia, descricao, vencimento)
-            VALUES (?, ?, ?, ?, 'mercadopago', ?, ?, ?)`,
-      args: [cobrancaId, aluno.id, matriculaId, p.valor_centavos, String(order.id), descricao, vencimentoCobranca],
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [cobrancaId, aluno.id, matriculaId, p.valor_centavos, pix.provedor, pix.provedorReferencia, descricao, vencimentoCobranca],
     });
 
     res.status(201).json({
       cobranca_id: cobrancaId,
-      qr_code_pix: metodoPix.qr_code || null,
-      qr_code_pix_imagem: metodoPix.qr_code_base64 || null,
+      qr_code_pix: pix.qrCodePix,
+      qr_code_pix_imagem: pix.qrCodePixImagem,
+      link_pagamento: pix.linkPagamento,
       valor_centavos: p.valor_centavos,
       aluno_nome: aluno.nome,
     });

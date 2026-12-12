@@ -454,7 +454,7 @@ function carregarSecao(nome) {
   if (nome === 'acesso-portal') carregarAcessoPortal();
   if (nome === 'config') {
     carregarAparelhosTotem(); carregarConfiguracoesForm(); carregarConfigCooldown(); carregarConfigChamarProfessor(); carregarConfigDemoVideos();
-    carregarConfigBiometriaCatraca(); carregarConfigBackup(); carregarConfigOfertaAssinatura(); carregarPlanosCadastroRecorrencia(); carregarCombosRecorrencia(); carregarPendenciasSincronizacao();
+    carregarProvedorPix(); carregarConfigBiometriaCatraca(); carregarConfigBackup(); carregarConfigOfertaAssinatura(); carregarPlanosCadastroRecorrencia(); carregarCombosRecorrencia(); carregarPendenciasSincronizacao();
   }
   if (nome === 'recuperacao') carregarSecaoRecuperacao();
   if (nome === 'relatorios') carregarSecaoRelatorios();
@@ -5800,6 +5800,36 @@ document.getElementById('form-cobranca').addEventListener('submit', async (ev) =
     resultadoEl.textContent = `Erro ao gerar cobrança: ${err.message}`;
     mostrarToast(err.message, true);
   }
+});
+
+// ---------------- PROVEDOR DO PIX (admin) ----------------
+let provedorPixEstado = null;
+async function carregarProvedorPix() {
+  const estado = document.getElementById('pix-provedor-estado');
+  if (!estado) return;
+  try {
+    const s = await api('/api/pix-provedor');
+    provedorPixEstado = s;
+    const nome = (p) => (p === 'infinitepay' ? 'InfinitePay' : 'Mercado Pago');
+    estado.textContent = `Pix em uso: ${nome(s.ativo)}`;
+    const btn = document.getElementById('btn-pix-provedor-alternar');
+    btn.textContent = s.ativo === 'infinitepay' ? 'Voltar para o Mercado Pago' : 'Ligar a InfinitePay';
+    const aviso = document.getElementById('pix-provedor-aviso');
+    aviso.textContent = s.ativo === 'mercadopago' && !s.infinitepay_configurado
+      ? 'InfinitePay ainda não configurada no servidor (variável INFINITEPAY_HANDLE).'
+      : (s.ativo === 'mercadopago' && !s.app_url_configurada ? 'Falta a variável APP_URL no servidor para ligar a InfinitePay.' : '');
+  } catch (err) { estado.textContent = ''; mostrarToast(err.message, true); }
+}
+document.getElementById('btn-pix-provedor-alternar').addEventListener('click', async () => {
+  if (!provedorPixEstado) return;
+  const novo = provedorPixEstado.ativo === 'infinitepay' ? 'mercadopago' : 'infinitepay';
+  const nomeNovo = novo === 'infinitepay' ? 'InfinitePay' : 'Mercado Pago';
+  if (!window.confirm(`Os novos pagamentos por Pix passarão a ser feitos pelo ${nomeNovo}. Continuar?`)) return;
+  try {
+    await api('/api/pix-provedor', { method: 'PUT', body: JSON.stringify({ provedor: novo }) });
+    mostrarToast(`Pix agora usa ${nomeNovo}.`);
+  } catch (err) { mostrarToast(err.message, true); }
+  carregarProvedorPix();
 });
 
 // ---------------- ACESSO DOS ALUNOS AO PORTAL (admin e recepção) ----------------

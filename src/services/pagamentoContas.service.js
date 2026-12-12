@@ -9,7 +9,7 @@
 
 const { v4: uuid } = require('uuid');
 const db = require('./../db/client');
-const mercadopago = require('./payment/mercadopago.service');
+const pixProvedor = require('./payment/pixProvedor.service');
 const acessoTerminal = require('./acessoTerminal.service');
 const assinaturas = require('./assinaturas.service');
 const { sqlAtualizadoEm } = require('./alunoAtualizadoEm.service');
@@ -88,25 +88,26 @@ async function criarPagamentoAgregado({ cpf, cobrancaIds, liberarAcesso }) {
   const emailPagador = emailTeste || aluno.email || `aluno-${String(aluno.cpf).replace(/\D/g, '')}@academia-gestao.com`;
   const firstNamePagador = emailTeste ? 'APRO' : undefined;
 
-  const order = await mercadopago.criarOrderPix({
+  const pix = await pixProvedor.criarPix({
+    tipo: 'pagamento_totem',
     descricao,
     valorCentavos: valorTotalCentavos,
     referenciaExterna: pagamentoId,
     email: emailPagador,
     firstName: firstNamePagador,
   });
-  const metodoPix = order.transactions?.payments?.[0]?.payment_method || {};
 
   await db.execute({
     sql: `INSERT INTO pagamentos_totem (id, aluno_id, cobranca_ids, valor_centavos, provedor, provedor_referencia, liberar_acesso)
-          VALUES (?, ?, ?, ?, 'mercadopago', ?, ?)`,
-    args: [pagamentoId, aluno.id, JSON.stringify(cobrancaIds), valorTotalCentavos, String(order.id), liberarAcesso ? 1 : 0],
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [pagamentoId, aluno.id, JSON.stringify(cobrancaIds), valorTotalCentavos, pix.provedor, pix.provedorReferencia, liberarAcesso ? 1 : 0],
   });
 
   return {
     pagamento_id: pagamentoId,
-    qr_code_pix: metodoPix.qr_code || null,
-    qr_code_pix_imagem: metodoPix.qr_code_base64 || null,
+    qr_code_pix: pix.qrCodePix,
+    qr_code_pix_imagem: pix.qrCodePixImagem,
+    link_pagamento: pix.linkPagamento,
     valor_centavos: valorTotalCentavos,
     aluno_nome: aluno.nome,
     contas: contas.rows.map((c) => ({ id: c.id, descricao: c.descricao, valor_centavos: c.valor_centavos, vencimento: c.vencimento })),
@@ -136,10 +137,8 @@ async function consultarStatusPagamento(pagamentoId, { permitirLiberarAcesso = t
 
   if (p.status !== 'pago') {
     try {
-      const order = await mercadopago.consultarOrder(p.provedor_referencia);
-      const pagamentoOrder = order.transactions?.payments?.[0] || {};
-      const aprovado = order.status === 'processed' || pagamentoOrder.status === 'approved';
-      if (aprovado) {
+      const st = await pixProvedor.statusPix(p.provedor === 'infinitepay' ? 'infinitepay' : 'mercadopago', p.provedor_referencia);
+      if (st.pago) {
         await db.execute({ sql: `UPDATE pagamentos_totem SET status = 'pago' WHERE id = ?`, args: [p.id] });
         p = { ...p, status: 'pago' };
       }
@@ -254,7 +253,9 @@ async function ativarMatriculaDaCobranca(cobranca) {
  * (INSERT ... WHERE NOT EXISTS): pode ser chamado a cada poll sem duplicar.
  */
 async function garantirPagamentoPixLancado(cobranca) {
-  if (!cobranca || cobranca.provedor !== 'mercadopago' || !String(cobranca.provedor_referencia || '').startsWith('ORD')) return false;
+  const pixMP = cobranca && cobranca.provedor === 'mercadopago' && String(cobranca.provedor_referencia || '').startsWith('ORD');
+  const pixIP = cobranca && cobranca.provedor === 'infinitepay' && Boolean(cobranca.provedor_referencia);
+  if (!pixMP && !pixIP) return false;
   const data = String(cobranca.pago_em || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
   const r = await db.execute({
     sql: `INSERT INTO pagamentos_cobranca (id, cobranca_id, data, valor_centavos, tipo, conta_corrente)

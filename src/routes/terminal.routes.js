@@ -9,7 +9,7 @@ const {
 const ticketsSse = require('../services/ticketsSse.service');
 const catracaGateway = require('../services/catracaGateway.service');
 const acessoTerminal = require('../services/acessoTerminal.service');
-const mercadopago = require('../services/payment/mercadopago.service');
+const pixProvedor = require('../services/payment/pixProvedor.service');
 const pagamentoContas = require('../services/pagamentoContas.service');
 const emailBoasVindas = require('../services/emailBoasVindas.service');
 const totemEventos = require('../services/totemEventos.service');
@@ -618,7 +618,6 @@ terminal.post('/auto-cadastro', limitadorCadastro, autenticarTotemOuCadastroPubl
 
     const cobrancaId = uuid();
     const descricao = `Matrícula - ${p.nome}`;
-    const provedor = 'mercadopago'; // único provedor suportado (InfinitePay foi removido)
 
     // Pix direto via API de Orders (Checkout Transparente) — sem
     // redirecionar pra nenhuma tela externa, o QR já sai pronto pra
@@ -638,9 +637,10 @@ terminal.post('/auto-cadastro', limitadorCadastro, autenticarTotemOuCadastroPubl
     const emailPagador = emailTeste || dados.email || `aluno-${dados.cpf.replace(/\D/g, '')}@academia-gestao.com`;
     const firstNamePagador = emailTeste ? 'APRO' : undefined;
 
-    let order;
+    let pix;
     try {
-      order = await mercadopago.criarOrderPix({
+      pix = await pixProvedor.criarPix({
+        tipo: 'cobranca',
         descricao,
         valorCentavos: p.valor_centavos,
         referenciaExterna: cobrancaId,
@@ -653,15 +653,15 @@ terminal.post('/auto-cadastro', limitadorCadastro, autenticarTotemOuCadastroPubl
       await db.execute({ sql: 'DELETE FROM alunos WHERE id = ?', args: [alunoId] }).catch(() => {});
       throw err;
     }
-    const metodoPix = order.transactions?.payments?.[0]?.payment_method || {};
-    const qrCodePix = metodoPix.qr_code || null; // copia-e-cola (texto)
-    const qrCodePixImagem = metodoPix.qr_code_base64 || null; // base64 (imagem pronta)
+    const provedor = pix.provedor; // mercadopago (padrão) ou infinitepay, conforme o botão em Configurações
+    const qrCodePix = pix.qrCodePix; // copia-e-cola (texto) — na InfinitePay, o link de pagamento
+    const qrCodePixImagem = pix.qrCodePixImagem; // base64 (imagem pronta)
     // provedorReferencia guarda o ID do pagamento no Mercado Pago (não o
     // cobrancaId) para poder consultar o status diretamente na API como
     // reforço ao webhook — webhook sozinho depende de estar bem configurado
     // no painel do Mercado Pago e de o servidor estar publicamente acessível,
     // então o polling do totem confere os dois.
-    const provedorReferencia = String(order.id);
+    const provedorReferencia = pix.provedorReferencia;
 
     // E-mail de boas-vindas automático (2026-07) — best-effort, nunca atrasa
     // nem quebra o cadastro/pagamento em si (ver emailBoasVindas.service.js).
@@ -691,6 +691,7 @@ terminal.post('/auto-cadastro', limitadorCadastro, autenticarTotemOuCadastroPubl
       cobranca_id: cobrancaId,
       qr_code_pix: qrCodePix,
       qr_code_pix_imagem: qrCodePixImagem,
+      link_pagamento: pix.linkPagamento,
       valor_centavos: p.valor_centavos,
       aluno_nome: dados.nome,
     });
@@ -716,15 +717,13 @@ terminal.get('/auto-cadastro/status/:cobrancaId', autenticarTotemOuCadastroPubli
     // configurado no painel do Mercado Pago, atraso de entrega, etc.),
     // consulta o status direto na API a cada poll do totem. Assim o totem
     // não depende só do webhook pra saber que o Pix foi pago.
-    if (c.status !== 'pago' && c.provedor === 'mercadopago' && c.provedor_referencia) {
+    if (c.status !== 'pago' && pixProvedor.ehPixDeGateway(c)) {
       try {
-        const order = await mercadopago.consultarOrder(c.provedor_referencia);
-        const pagamentoOrder = order.transactions?.payments?.[0] || {};
-        const aprovado = order.status === 'processed' || pagamentoOrder.status === 'approved';
-        if (aprovado) {
+        const st = await pixProvedor.statusPix(c.provedor, c.provedor_referencia);
+        if (st.pago) {
           await db.execute({
             sql: `UPDATE cobrancas SET status = 'pago', metodo_pagamento = ?, pago_em = datetime('now') WHERE id = ?`,
-            args: ['pix', c.id],
+            args: [st.capture === 'credit_card' ? 'credit_card' : 'pix', c.id],
           });
           c = { ...c, status: 'pago' };
         }

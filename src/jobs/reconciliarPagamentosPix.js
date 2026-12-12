@@ -40,7 +40,7 @@ const JANELA_HORAS = 48;
 async function rodar() {
   const pendentes = await db.execute(`
     SELECT id FROM pagamentos_totem
-    WHERE status != 'pago' AND provedor = 'mercadopago'
+    WHERE status != 'pago' AND provedor IN ('mercadopago', 'infinitepay')
       AND criado_em >= datetime('now', '-${JANELA_HORAS} hours')
   `);
 
@@ -63,7 +63,7 @@ async function rodar() {
   let recuperados = 0;
   const marcadosPagos = await db.execute(`
     SELECT id, cobranca_ids FROM pagamentos_totem
-    WHERE status = 'pago' AND provedor = 'mercadopago'
+    WHERE status = 'pago' AND provedor IN ('mercadopago', 'infinitepay')
       AND criado_em >= datetime('now', '-7 days')
   `);
   for (const row of marcadosPagos.rows) {
@@ -90,7 +90,7 @@ async function rodar() {
     const confirmar = require('../routes/portal.routes').confirmarPagamentoEAtivarMatricula;
     const cobrancasPix = await db.execute(`
       SELECT id FROM cobrancas
-      WHERE status = 'pendente' AND provedor = 'mercadopago' AND provedor_referencia LIKE 'ORD%'
+      WHERE status = 'pendente' AND ((provedor = 'mercadopago' AND provedor_referencia LIKE 'ORD%') OR provedor = 'infinitepay')
         AND criado_em >= datetime('now', '-${JANELA_HORAS} hours')
     `);
     for (const row of cobrancasPix.rows) {

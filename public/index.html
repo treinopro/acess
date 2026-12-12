@@ -2014,6 +2014,21 @@
           <h2>Configurações</h2>
         </div>
 
+        <div class="form-painel" id="bloco-pix-provedor">
+          <h3 style="margin-top:0">Provedor do Pix</h3>
+          <p style="margin:0 0 10px;color:#667085;font-size:13px">
+            Escolha quem processa os pagamentos por Pix (portal, totem e "pagar contas"). O padrão é o
+            <b>Mercado Pago</b>, com QR Code e copia-e-cola. Na <b>InfinitePay</b> o aluno abre uma página de pagamento
+            (o QR Code leva a esse link) e, nessa página, o cartão também fica disponível. Pode alternar quando quiser:
+            pagamentos já iniciados continuam no provedor em que foram criados.
+          </p>
+          <div class="form-acoes" style="align-items:center">
+            <span id="pix-provedor-estado" style="font-weight:600"></span>
+            <button type="button" class="btn-secundario" id="btn-pix-provedor-alternar">Alternar</button>
+          </div>
+          <p id="pix-provedor-aviso" style="font-size:12.5px;color:#b42318;margin:8px 0 0"></p>
+        </div>
+
         <div class="form-painel" id="bloco-aparelhos">
           <h3 style="margin-top:0">Aparelhos do totem</h3>
           <p style="margin:0 0 10px;color:#667085;font-size:13px">

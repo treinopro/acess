@@ -8,6 +8,7 @@ const { autenticar, apenasAdmin } = require('../middleware/auth');
 const mercadopago = require('../services/payment/mercadopago.service');
 const { gerarCobrancasRecorrentes, ultimoDiaDoMes, resolverMatriculaDaConta, garantirVencidasAtualizadas } = require('../services/cobrancas.service');
 const pagamentoContas = require('../services/pagamentoContas.service');
+const pixProvedor = require('../services/payment/pixProvedor.service');
 const assinaturas = require('../services/assinaturas.service');
 const { criarLimitador } = require('../middleware/rateLimit');
 const acessoTerminal = require('../services/acessoTerminal.service');
@@ -666,6 +667,19 @@ function verificarAssinaturaMercadoPago(req) {
       + 'Causas comuns: o segredo da aplicação que originou o pagamento não está na lista (cada aplicação tem o seu; use os de PRODUÇÃO), ou segredo de teste/produção trocado.',
   };
 }
+
+// Webhook da InfinitePay (2026-12). A URL é enviada em cada link criado (webhook_url) — não há o que configurar no painel.
+// O webhook NÃO tem assinatura: o serviço confere cada aviso em /payment_check antes de baixar qualquer conta.
+// Responde 200 quando processou (ou já estava processado) e 400 para o resto (a InfinitePay reenvia em caso de falha).
+router.post('/webhook/infinitepay', limitadorWebhook, express.json(), async (req, res) => {
+  try {
+    const r = await pixProvedor.processarWebhookInfinitePay(req.body);
+    res.status(r.status === 200 ? 200 : 400).json({ ok: r.status === 200 });
+  } catch (err) {
+    console.error('[webhook/infinitepay]', err.message);
+    res.status(400).json({ ok: false });
+  }
+});
 
 // Webhook do Mercado Pago (configurar a URL no painel do app / preferência)
 // Docs: https://www.mercadopago.com.br/developers/pt/docs/subscriptions/additional-content/your-integrations/notifications/webhooks
